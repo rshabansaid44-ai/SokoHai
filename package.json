@@ -83,6 +83,7 @@
     "test:browser:search-seo": "node tools/test_search_seo_browser.mjs",
     "test:seo:emulator": "firebase emulators:exec --only firestore,auth --project demo-sokohai \"node tools/test_seo_build_emulator.mjs && node tools/test_search_logs_rules_emulator.mjs\"",
     "build:seo": "node tools/build_seo.mjs --out dist",
+    "test:seo-fallback": "node tools/test_seo_fallback.mjs",
     "test:browser:location": "node tools/test_location_browser.mjs",
     "test:browser:location-stability": "node tools/test_location_filter_stability_browser.mjs",
     "test:browser:home-seo": "node tools/test_home_seo_browser.mjs",

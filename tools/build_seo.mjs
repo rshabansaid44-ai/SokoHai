@@ -32,6 +32,10 @@
  *     the build (exit 1, nothing written), so Netlify keeps the previous successful deployment and never publishes
  *     a sitemap without the listings. An empty catalogue read successfully is NOT a failure (source "firestore",
  *     rawListings 0, fetchError null). Optional floor: --min-listings N / SKH_SEO_MIN_LISTINGS=N.
+ *     [SEO-FALLBACK 2026-12-26] Exception: when Firestore is TEMPORARILY unavailable (HTTP 429 quota, 5xx, network), the
+ *     listing pages + sitemaps already published on a production address (functions/site-domain.js) are reused as they
+ *     are (reusePublished below), so a used-up quota does not block a release. All or nothing: if any page is missing or invalid, or the published copy is
+ *     older than FALLBACK_MAX_DAYS, the build still fails. Rules / key errors (4xx) and malformed data never use it.
  *   - offline, deploy previews, branch deploys and plain local runs: documented static-only mode (fetchError reported).
  */
 import fs from 'node:fs';
@@ -65,6 +69,10 @@ const OFFLINE = args.includes('--offline') || (CONTEXT && CONTEXT !== 'productio
 const STRICT = !OFFLINE && (CONTEXT === 'production' || args.includes('--strict'));   // [SEO-SAFETY] production must have its data
 const MIN_LISTINGS = Math.max(0, Number(arg('--min-listings', process.env.SKH_SEO_MIN_LISTINGS || 0)) || 0);
 const FETCH_TIMEOUT_MS = 30000, FETCH_TRIES = 3;
+// every address that serves the production app, canonical first; emulator runs use one only when it is set (tests)
+const FALLBACK_ORIGINS = process.env.SKH_SEO_FALLBACK_ORIGIN ? process.env.SKH_SEO_FALLBACK_ORIGIN.split(',')
+  : EMU ? [] : [...new Set([ORIGIN, ...require('../functions/site-domain.js').PRODUCTION_ORIGINS])];
+const FALLBACK_MAX_DAYS = 14;
 const PER_PAGE = 48, MIN_LIST = 3;
 
 // ------------------------------------------------------------------ helpers
@@ -118,21 +126,79 @@ async function fetchCollection(col) {
 }
 /** One REST page: timeout, retry transient failures (network, 429, 5xx), and insist on a well-formed response. */
 async function getPage(url, col) {
-  let last = '';
+  let last = '', transient = false;   // transient = the last failure was the service being unavailable, not a bad answer
   for (let i = 1; i <= FETCH_TRIES; i++) {
+    transient = true;
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (r.ok) {
+        transient = false;
         const j = await r.json();
         if (!j || typeof j !== 'object' || Array.isArray(j) || ('documents' in j && !Array.isArray(j.documents))) throw new Error('malformed response');
         return j;   // {} = no documents: a legitimately empty collection
       }
       last = 'HTTP ' + r.status + ' ' + (await r.text()).slice(0, 160);
-      if (r.status !== 429 && r.status < 500) break;   // 4xx (rules, key, project) will not heal by retrying
+      transient = r.status === 429 || r.status >= 500;
+      if (!transient) break;   // 4xx (rules, key, project) will not heal by retrying
     } catch (e) { last = String(e && e.message || e); }
     if (i < FETCH_TRIES) await new Promise(res => setTimeout(res, 500 * i));
   }
-  throw new Error(col + ' ' + last);
+  throw Object.assign(new Error(col + ' ' + last), { transient });
+}
+/**
+ * [SEO-FALLBACK 2026-12-26] Reuse the last published listing pages while Firestore is temporarily unavailable.
+ * Everything is read and checked in memory first, then written; any problem throws and nothing is written.
+ * The sitemaps are copied unchanged, so their <lastmod> keeps the date of the last real read: repeated fallbacks
+ * cannot extend FALLBACK_MAX_DAYS.
+ */
+async function reusePublished(from) {
+  const get = async (p) => {
+    let last = '';
+    for (let i = 1; i <= FETCH_TRIES; i++) {
+      try {
+        const r = await fetch(from + p, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+        if (r.ok) return await r.text();
+        last = 'HTTP ' + r.status;
+      } catch (e) { last = String(e && e.message || e); }
+      if (i < FETCH_TRIES) await new Promise(res => setTimeout(res, 500 * i));
+    }
+    throw new Error('published copy ' + p + ' ' + last);
+  };
+  const locs = (xml) => [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => {
+    if (!m[1].startsWith(ORIGIN + '/')) throw new Error('published sitemap has a foreign URL ' + m[1]);
+    return m[1].slice(ORIGIN.length);
+  });
+  const files = new Map();
+  const index = await get('/sitemap.xml');
+  if (!index.includes('<sitemapindex')) throw new Error('published sitemap index is not valid');
+  const date = (/<lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod>/.exec(index) || [])[1];
+  const days = (NOW.getTime() - Date.parse(date)) / 86400000;
+  if (!(days <= FALLBACK_MAX_DAYS)) throw new Error('published copy is too old (' + date + ', limit ' + FALLBACK_MAX_DAYS + ' days)');
+  files.set('sitemap.xml', index);
+  let published = 0; const pages = new Set();
+  for (const m of locs(index)) {
+    if (!/^\/sitemap-[a-z0-9-]+\.xml$/.test(m)) throw new Error('unexpected sitemap ' + m);
+    const xml = await get(m); if (!xml.includes('<urlset')) throw new Error('published ' + m + ' is not valid');
+    const l = locs(xml); if (m.startsWith('/sitemap-listings')) published += l.length;
+    files.set(m.slice(1), xml); l.forEach(p => pages.add(p));
+  }
+  if (published < Math.max(1, MIN_LISTINGS)) throw new Error('published copy has ' + published + ' listings');
+  // the app and information pages (/, /about.html, …) are already in OUT from tools/build_dist.mjs
+  const todo = [...pages].filter(p => !STATIC.some(([s]) => s === p));
+  const worker = async () => {
+    for (let p; (p = todo.shift());) {
+      if (!/^\/(?:[A-Za-z0-9_-]+\/)+$|^\/washirika\.html$/.test(p)) throw new Error('unexpected published path ' + p);
+      // Netlify appends its own toolbar script (with that site's id) while serving a page: it is not part of the build
+      const html = (await get(p)).replace(/<script async src="\/\.netlify\/scripts\/hud\?[^"<>]*"[^<>]*><\/script>\s*$/, '');
+      if (!html.includes('<link rel="canonical" href="' + ORIGIN + p + '">')) throw new Error('published page ' + p + ' is not the expected page');
+      if (/<script(?! type="application\/ld\+json">)/i.test(html)) throw new Error('published page ' + p + ' has an unexpected script');
+      files.set(p.slice(1) + (p.endsWith('/') ? 'index.html' : ''), html);
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  for (const [rel, body] of files) write(rel, body);
+  write404(); writeRobots();
+  return { published, date };
 }
 /** Public listing = engine eligibility + marketplace channel + a title + a safe id. */
 function publicListing(d) {
@@ -336,6 +402,13 @@ function paged(items, baseP, fn, group) {
 }
 const urls = [];          // { loc, lastmod(ms|day string), images? }
 const sellersRegionPage = new Set();
+// static app + information pages (written by tools/build_dist.mjs, listed in the sitemap)
+const STATIC = [['/', TODAY], ['/about.html'], ['/support.html'], ['/contact.html'], ['/privacy.html'], ['/terms.html'], ['/cookies.html'], ['/refund-policy.html'], ['/seller-policy.html'], ['/community-guidelines.html']];
+function write404() {
+  write('404.html', shell({ path: '/404.html', title: 'Ukurasa haukupatikana | SokoHai', description: 'Ukurasa huu haupo au tangazo limeondolewa.', h1: 'Ukurasa haukupatikana', kicker: '404', robots: 'noindex, follow',
+  lead: 'Tangazo hili huenda limeuzwa, limeondolewa au kiungo kimekosewa.', body: '<p class="sp-cta"><a class="sp-btn" href="/">Fungua SokoHai</a><a class="sp-btn sp-btn--ghost" href="/soko/">Vinjari soko</a></p>' }));
+}
+function writeRobots() { write('robots.txt', fs.readFileSync(path.join(ROOT, 'robots.txt'), 'utf8')); }
 
 // ------------------------------------------------------------------ main
 let listings = [], source = 'offline', fetchError = null;
@@ -346,6 +419,20 @@ if (!OFFLINE) {
   } catch (e) {
     fetchError = String(e && e.message || e);
     if (STRICT) {   // [SEO-SAFETY] never publish a production sitemap without its listings: fail -> Netlify keeps the last good deploy
+      for (const from of e && e.transient ? FALLBACK_ORIGINS : []) {
+        console.warn('[seo] WARNING: Firestore is temporarily unavailable — trying the pages already published on ' + from);
+        try {
+          const r = await reusePublished(from);
+          console.warn('[seo] WARNING: listing pages and sitemaps REUSED from ' + from + ' (data of ' + r.date + '). Rebuild when Firestore is available again. Cause: ' + fetchError);
+          const report = { source: 'published-site', from, strict: STRICT, fetchError, publicListings: r.published, dataDate: r.date, files: written.length, origin: ORIGIN, date: TODAY };
+          console.log('[seo] ' + JSON.stringify(report));
+          if (args.includes('--report')) fs.writeFileSync(arg('--report'), JSON.stringify(report, null, 2));
+          process.exit(0);
+        } catch (e2) {
+          if (written.length) throw e2;   // failed while writing: stop, never mix two copies
+          fetchError += ' | fallback: ' + from + ' ' + String(e2 && e2.message || e2);
+        }
+      }
       console.error('[seo] FATAL (production): listing data could not be read — build stopped, nothing written. ' + fetchError);
       process.exit(1);
     }
@@ -485,11 +572,9 @@ for (const L of LANDING) {
   urls.push({ loc: abs(L.path), lastmod: TODAY, group: 'pages' });
 }
 // 404
-write('404.html', shell({ path: '/404.html', title: 'Ukurasa haukupatikana | SokoHai', description: 'Ukurasa huu haupo au tangazo limeondolewa.', h1: 'Ukurasa haukupatikana', kicker: '404', robots: 'noindex, follow',
-  lead: 'Tangazo hili huenda limeuzwa, limeondolewa au kiungo kimekosewa.', body: '<p class="sp-cta"><a class="sp-btn" href="/">Fungua SokoHai</a><a class="sp-btn sp-btn--ghost" href="/soko/">Vinjari soko</a></p>' }));
+write404();
 
 // static app + information pages
-const STATIC = [['/', TODAY], ['/about.html'], ['/support.html'], ['/contact.html'], ['/privacy.html'], ['/terms.html'], ['/cookies.html'], ['/refund-policy.html'], ['/seller-policy.html'], ['/community-guidelines.html']];
 STATIC.forEach(([p]) => urls.push({ loc: abs(p), lastmod: TODAY, group: 'pages' }));
 
 // ------------------------------------------------------------------ sitemaps + robots
@@ -513,8 +598,7 @@ for (const [g, list] of Object.entries(groups)) {
   }
 }
 write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + maps.map(m => '  <sitemap><loc>' + abs('/' + m) + '</loc><lastmod>' + TODAY + '</lastmod></sitemap>').join('\n') + '\n</sitemapindex>\n');
-const robots = fs.readFileSync(path.join(ROOT, 'robots.txt'), 'utf8');
-write('robots.txt', robots);
+writeRobots();
 
 const report = { landing: LANDING.map(L => L.path), source, strict: STRICT, fetchError, rawListings: raw, publicListings: listings.length, sellers: sellers.size, categories: catEntries.length,
   categoryRegions: sellersRegionPage.size, brands: brandEntries.length, guides: GUIDES.length, sitemapUrls: uniq.length, files: written.length, origin: ORIGIN, date: TODAY };
