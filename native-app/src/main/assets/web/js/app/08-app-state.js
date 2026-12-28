@@ -131,7 +131,7 @@ window.setDeliverySection = function(section, btnElement) {
     }
     if(btnElement) btnElement.classList.add('active');
 
-    // 2. Weka kigezo cha kuchuja (section itakuwa: 'Passenger', 'Product', 'Cargo', au 'Emergency').
+    // 2. Weka kigezo cha kuchuja (section itakuwa: 'Passenger', 'Parcel', 'Cargo', au 'Emergency').
     //    [FIX] Zamani iliweka `activeSubCategory = section` na renderFeedUI ilichuja
     // `data.subCategory` Ã¢â‚¬â€ sehemu ambayo madereva HAWANA Ã¢â‚¬â€ hivyo orodha ilifutwa kabisa.
     //    Sasa tunatumia kigezo chake maalum: `activeDeliverySection`.

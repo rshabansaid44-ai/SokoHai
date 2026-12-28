@@ -159,7 +159,7 @@ import '../../shared/delivery-destination-core.js'; // [PART 5B-3] globalThis.SK
             if (weight > 0 && cap > 0 && cap < weight) return false;
             // Aina ya huduma: mzigo/biashara; usikubali abiria peke yake.
             var ss = (p.supportedServices || []).map(norm);
-            if (ss.length && !(ss.indexOf('cargo') !== -1 || ss.indexOf('product') !== -1
+            if (ss.length && !(ss.indexOf('cargo') !== -1 || ss.indexOf('product') !== -1 || ss.indexOf('parcel') !== -1 || ss.indexOf('parcels') !== -1
                 || ss.indexOf('general') !== -1 || ss.indexOf('emergency') !== -1)) return false;
             // Njia: tangazo lilingane na pickup AU destination linapojazwa.
             var routeOk = true;

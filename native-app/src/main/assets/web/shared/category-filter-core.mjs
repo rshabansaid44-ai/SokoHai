@@ -48,6 +48,11 @@ export function categoryFilterValues(active) {
 /* Client-side check that mirrors the query. */
 export function categoryMatches(itemCategory, active) {
     if (!active || active === 'Zote') return true;
+    /* [TAB/SECTION ALIGNMENT 2026-12-28] Bidhaa zisizo na `category` kabisa
+       (16 kati ya 92 eligible kwenye production) ni za CAT-44 OTHER /
+       HAIPO HAPA — ndiyo maana ya fallback yenyewe. Bila hii hazikupatikana
+       kwenye chip yoyote ya kategoria, kwenye Home tu (Zote). */
+    if (!String(itemCategory == null ? '' : itemCategory).trim()) return canonicalCategoryId(active) === 'CAT-44';
     const a = canonicalCategoryId(active), b = canonicalCategoryId(itemCategory);
     if (a && b) return a === b;
     return norm(itemCategory) === norm(active);

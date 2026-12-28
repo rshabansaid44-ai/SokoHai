@@ -33,7 +33,7 @@ import { lifecycleVisible as lvLifecycleVisible, serviceEligible as lvServiceEli
 // [LEGACY DATA 2026-12-25] mipango ya query + upangaji usio na NaN. Inaweka
 // rekodi zisizo na `createdAt` (ambazo Firestore `orderBy` huziacha nje)
 // kurudi kwenye feed bila kubadilisha njia ya kudumu.
-import { feedFilterPlan as fqFeedFilterPlan, mergeLegacyRecords as fqMergeLegacy, sortByCreatedSafe as fqSortByCreated, isLegacyRecord as fqIsLegacy, hasUsableCreatedAt as fqHasCreatedAt, timestampOf as fqTimestampOf, recordKey as fqRecordKey, sweepNeeded as fqSweepNeeded, markSwept as fqMarkSwept, sweepCacheKey as fqSweepCacheKey, LEGACY_SWEEP_LIMIT as FQ_LEGACY_SWEEP_LIMIT, FEED_PAGE_LIMIT as FQ_FEED_PAGE_LIMIT, catalogFilter as fqCatalogFilter, shouldSweepMore as fqShouldSweepMore, LEGACY_SWEEP_MAX_PAGES as FQ_LEGACY_SWEEP_MAX_PAGES, normalizeFeedCollectionName as fqNormalizeFeedCollectionName, nextRenderLimit as fqNextRenderLimit, collectAllPages as fqCollectAllPages, rebuildLoadedRange as fqRebuildLoadedRange } from '../../shared/feed-query-core.mjs';
+import { feedFilterPlan as fqFeedFilterPlan, mergeLegacyRecords as fqMergeLegacy, sortByCreatedSafe as fqSortByCreated, isLegacyRecord as fqIsLegacy, hasUsableCreatedAt as fqHasCreatedAt, timestampOf as fqTimestampOf, recordKey as fqRecordKey, sweepNeeded as fqSweepNeeded, markSwept as fqMarkSwept, sweepCacheKey as fqSweepCacheKey, LEGACY_SWEEP_LIMIT as FQ_LEGACY_SWEEP_LIMIT, FEED_PAGE_LIMIT as FQ_FEED_PAGE_LIMIT, catalogFilter as fqCatalogFilter, shouldSweepMore as fqShouldSweepMore, LEGACY_SWEEP_MAX_PAGES as FQ_LEGACY_SWEEP_MAX_PAGES, normalizeFeedCollectionName as fqNormalizeFeedCollectionName, nextRenderLimit as fqNextRenderLimit, collectAllPages as fqCollectAllPages, rebuildLoadedRange as fqRebuildLoadedRange, itemMatchesDeliverySection as fqItemMatchesDeliverySection, deliverySectionGroup as fqDeliverySectionGroup } from '../../shared/feed-query-core.mjs';
 
 const skh = {};
 // [REMEDIATION R4] one canonical category identity for feed, filters and images.
@@ -91,6 +91,8 @@ skh.normalizeFeedCollectionName = fqNormalizeFeedCollectionName;
 skh.nextRenderLimit = fqNextRenderLimit;
 skh.collectAllPages = fqCollectAllPages;
 skh.rebuildLoadedRange = fqRebuildLoadedRange;
+skh.itemMatchesDeliverySection = fqItemMatchesDeliverySection;
+skh.deliverySectionGroup = fqDeliverySectionGroup;
 // [LEGACY DATA] funguo za tab ambazo sweep ya rekodi za zamani imeshafanyika
 // kwenye sesheni hii â€” ili usitumie reads tena kwa kila paint.
 skh._legacySwept = (typeof Set === 'function') ? new Set() : Object.create(null);
@@ -3217,12 +3219,33 @@ let qNormal, qLegacy;
             rows = (typeof skh.sortByCreatedSafe === 'function') ? skh.sortByCreatedSafe(rows) : sortByCreated(rows);
         }
 
+        /* [TAB/SECTION ALIGNMENT 2026-12-28] Vichujio vya UPEDE WA MTEJA kutoka
+           mpango (feedFilterPlan): (a) sehemu za usafiri zenye majina mengi
+           yaliyohifadhiwa (Parcel/Parcels) — Firestore haiwezi array-contains
+           mbili kwa field moja; (b) CAT-44 OTHER — bidhaa zisizo na category
+           kabisa hazirudishiwi na `where category in [...]`. Huchujwa HAPA
+           (pamoja na legacy) ili paint na auto-more ziweke hesabu sahihi. */
+        if (_plan.clientSection && collectionToFetch === 'drivers' && typeof skh.itemMatchesDeliverySection === 'function') {
+            rows = rows.filter(d => skh.itemMatchesDeliverySection(d, _plan.clientSection.section));
+        }
+        if (_plan.clientCategory && collectionToFetch === 'products') {
+            rows = rows.filter(d => categoryMatches(d.category || '', skh.activeCategory));
+        }
+
         return rows;
     };
 
     const paint = () => {
         const rows = rowsFromState();
         __paint(rows);
+        /* [TAB/SECTION ALIGNMENT 2026-12-28] Kichujio cha upande wa mteja:
+           ukurasa wa server unaweza kuwa na rekodi chache zinazolingana
+           kuliko renderLimit — endelea kurasa hadi migao iliyochujwa itoshe
+           au server iishe. (more() inajikinga na loading/active.) */
+        if ((_plan.clientSection || _plan.clientCategory) && active() && !state.loading
+            && state.hasMore && rows.length < state.renderLimit) {
+            state.more();
+        }
     };
     state.more = async () => {
         if (!active() || state.loading) return;
@@ -3236,7 +3259,13 @@ let qNormal, qLegacy;
                20 kwa hatua moja (bottomTrigger + lazy sentinel pamoja).
                SASA: endelea kwa cursor hadi idadi iliyopakiwa ifikie
                renderLimit au server iishe — hakuna kurasa zilizorukwa. */
-            while (active() && version === state.version && state.hasMore && state.docs.length < state.renderLimit) {
+            /* Kichujio cha mteja: hitaji ni idadi ILIYOCHUJWA, si hati za server */
+            const _needsPage = () => {
+                if (state.docs.length < state.renderLimit) return true;
+                if (!_plan.clientSection && !_plan.clientCategory) return false;
+                return rowsFromState().length < state.renderLimit;
+            };
+            while (active() && version === state.version && state.hasMore && _needsPage()) {
                 const cursor = state.cursor;
                 const snapshot = await skh.getDocs(skh.query(qNormal, skh.startAfter(cursor), skh.limit(20)));
                 if (!active() || version !== state.version) return;
@@ -3271,11 +3300,10 @@ let qNormal, qLegacy;
         __paint(initialRows);
     }
     skh._feedKey = cacheKey;
-    window.unsubscribeFeed = skh.onSnapshot(skh.query(qNormal, skh.limit(20)), { includeMetadataChanges: true }, (snapshot) => {
-        if (!active()) return;
-        state.version++; state.loading = false; state.error = false;
-        const firstDocs = snapshot.docs.slice();
-        const applySnapshot = (docsList, snapForMeta) => {
+    /* [TAB FIRST-PAGE SEED 2026-12-28] applySnapshot sasa ni ya scope ya
+       loadMainFeed ili seed ya getDocs (baada ya subscription) na listener
+       ya realtime zitumie njia MOJA ya kutumia ukurasa wa kwanza wa tab. */
+    const applySnapshot = (docsList, snapForMeta) => {
             state.docs = docsList.slice();
             state.cursor = state.docs.length ? state.docs[state.docs.length - 1] : null;
             state.hasMore = state.docs.length === 20 || (docsList.length > 20 && docsList.length === state.docs.length && snapForMeta && snapForMeta.size === 20);
@@ -3294,6 +3322,10 @@ let qNormal, qLegacy;
             }
             paint();
         };
+    window.unsubscribeFeed = skh.onSnapshot(skh.query(qNormal, skh.limit(20)), { includeMetadataChanges: true }, (snapshot) => {
+        if (!active()) return;
+        state.version++; state.loading = false; state.error = false;
+        const firstDocs = snapshot.docs.slice();
         /* [FORENSIC FIX 2026-12-28] CHANZO KIKUU CHA "ZAMANI ZINAPOTEA":
            KABLA handler ilifanya `state.docs = snapshot.docs.slice()` —
            ukurasa wa kwanza (20) pekee. Mtumiaji akishasogeza na kupakia
@@ -3363,6 +3395,38 @@ let qNormal, qLegacy;
         state.hasMore = false;
         showFeedError((err && err.message) ? err.message : 'Angalia muunganisho wa mtandao.');
     });
+
+    /* [TAB FIRST-PAGE SEED 2026-12-28] Ukurasa wa kwanza wa tab ulitegemea
+       listener pekee. Listener ikichelewa au kunyamaza kabisa (webview ya
+       ndani ya programu, mtandao unaokata chaneli ya WebChannel ya
+       Firestore, cache ya SDK ikiwa tupu), tab ilibaki tupu kabisa:
+       skeleton huondolewa baada ya sekunde 9 na hakuna ujumbe wala kadi —
+       wakati Home, inayopakia kwa getDocs, ilifanya kazi. Imethibitishwa
+       kwa majaribio ya UI halisi (2026-12-28): kwenye mazingira hayo
+       listener ya includeMetadataChanges haijawahi kufyatuka (wala kutoa
+       kosa), wakati getDocs kwenye query ile ile ilirejesha ukurasa mara
+       moja. SASA ukurasa wa kwanza pia hupakiwa kwa getDocs (query ile ile);
+       listener hubaki kwa realtime na kuibadilisha state ikifyatuka.
+       Seed hupuuza ikiwa hati tayari zimeshapakiwa — hakuna kurudia wala
+       kufuta kilichopo sokoni. */
+    if (typeof skh.getDocs === 'function') {
+        try {
+            skh.getDocs(skh.query(qNormal, skh.limit(20))).then((seedSnap) => {
+                if (!active()) return;
+                if (state.docs.length) return; // listener amefyatuka kwanza
+                state.version++; state.loading = false; state.error = false;
+                applySnapshot(seedSnap.docs.slice(), seedSnap);
+            }).catch(() => {
+                /* Seed imefeli (mf. index haipo): usiache gridi tupu milele.
+                   Chora hali halisi ya sasa — cache/legacy kama ipo, au
+                   ujumbe wa "hakuna matokeo". Listener akifyatuka baadaye
+                   atachora upya; hakuna kilichopotea. */
+                if (active() && !state.docs.length && !state.legacy.length) paint();
+            });
+        } catch (e) {
+            if (active() && !state.docs.length && !state.legacy.length) paint();
+        }
+    }
 
     // [LEGACY DATA 2026-12-25] SWEEP kwa kila tab kwa kila sesheni.
     // Inatumia qLegacy (bila orderBy) ili kupata rekodi zisizo na `createdAt`.
@@ -3438,7 +3502,10 @@ let qNormal, qLegacy;
                     }
                     if (n < (skh.LEGACY_SWEEP_LIMIT || 100) && skh.markSwept) skh.markSwept(sweepKey, skh._legacySwept);
                     if (skh._legacyRowsByKey) skh._legacyRowsByKey[sweepKey] = rows.slice();
-                    if (!rows.length) return;
+                    /* Hakuna legacy: bado chora state ya sasa (hati kutoka
+                       seed/listener, au hali tupu ya uaminifu) — vinginevyo
+                       gridi inabaki tupu kimya wakati njia nyingine hazijafika. */
+                    if (!rows.length) { paint(); return; }
                     state.legacy = rows;
                     paint();
                 }).catch(() => { /* sweep ni nyongeza; kosa lake halionyeshi kosa kwa mtumiaji */ });
@@ -4498,9 +4565,14 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
             return sec === String(skh.activeServiceSection).toLowerCase();
         });
     }
-    //     USAFIRI: Passenger/Product/Cargo/Emergency (hifadhiwa kwenye `supportedServices`)
+    //     USAFIRI: Passenger/Parcel/Cargo/Emergency (hifadhiwa kwenye `supportedServices`)
     if (skh.currentFeedCollection === 'drivers' && skh.activeDeliverySection && skh.activeDeliverySection !== 'all') {
         filteredData = filteredData.filter(data => {
+            /* [SECTION ALIGNMENT 2026-12-28] Majina mengi yaliyohifadhiwa
+               (Parcel/Parcels, na 'Product' ya zamani ya chip) ni sehemu
+               MOJA ya kweli — tumia mlinganisho wa aliases kutoka
+               feed-query-core, si usawa wa jina moja. */
+            if (typeof skh.itemMatchesDeliverySection === 'function') return skh.itemMatchesDeliverySection(data, skh.activeDeliverySection);
             const ss = data.supportedServices || [];
             return ss.some(s => String(s).toLowerCase() === String(skh.activeDeliverySection).toLowerCase());
         });
@@ -4511,6 +4583,7 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
         filteredData = filteredData.filter(data => {
             // USAFIRI: kategoria yake inahifadhiwa kwenye supportedServices (array)
             if (skh.currentFeedCollection === 'drivers') {
+                if (typeof skh.itemMatchesDeliverySection === 'function') return skh.itemMatchesDeliverySection(data, skh.activeCategory);
                 const ss = data.supportedServices || [];
                 return ss.some(s => String(s).toLowerCase() === skh.activeCategory.toLowerCase());
             }
