@@ -33,7 +33,7 @@ import { lifecycleVisible as lvLifecycleVisible, serviceEligible as lvServiceEli
 // [LEGACY DATA 2026-12-25] mipango ya query + upangaji usio na NaN. Inaweka
 // rekodi zisizo na `createdAt` (ambazo Firestore `orderBy` huziacha nje)
 // kurudi kwenye feed bila kubadilisha njia ya kudumu.
-import { feedFilterPlan as fqFeedFilterPlan, mergeLegacyRecords as fqMergeLegacy, sortByCreatedSafe as fqSortByCreated, isLegacyRecord as fqIsLegacy, hasUsableCreatedAt as fqHasCreatedAt, timestampOf as fqTimestampOf, recordKey as fqRecordKey, sweepNeeded as fqSweepNeeded, markSwept as fqMarkSwept, sweepCacheKey as fqSweepCacheKey, LEGACY_SWEEP_LIMIT as FQ_LEGACY_SWEEP_LIMIT, FEED_PAGE_LIMIT as FQ_FEED_PAGE_LIMIT, catalogFilter as fqCatalogFilter, shouldSweepMore as fqShouldSweepMore, LEGACY_SWEEP_MAX_PAGES as FQ_LEGACY_SWEEP_MAX_PAGES } from '../../shared/feed-query-core.mjs';
+import { feedFilterPlan as fqFeedFilterPlan, mergeLegacyRecords as fqMergeLegacy, sortByCreatedSafe as fqSortByCreated, isLegacyRecord as fqIsLegacy, hasUsableCreatedAt as fqHasCreatedAt, timestampOf as fqTimestampOf, recordKey as fqRecordKey, sweepNeeded as fqSweepNeeded, markSwept as fqMarkSwept, sweepCacheKey as fqSweepCacheKey, LEGACY_SWEEP_LIMIT as FQ_LEGACY_SWEEP_LIMIT, FEED_PAGE_LIMIT as FQ_FEED_PAGE_LIMIT, catalogFilter as fqCatalogFilter, shouldSweepMore as fqShouldSweepMore, LEGACY_SWEEP_MAX_PAGES as FQ_LEGACY_SWEEP_MAX_PAGES, normalizeFeedCollectionName as fqNormalizeFeedCollectionName, nextRenderLimit as fqNextRenderLimit, collectAllPages as fqCollectAllPages, rebuildLoadedRange as fqRebuildLoadedRange } from '../../shared/feed-query-core.mjs';
 
 const skh = {};
 // [REMEDIATION R4] one canonical category identity for feed, filters and images.
@@ -86,9 +86,20 @@ skh.sweepCacheKey = fqSweepCacheKey;
 skh.sweepNeeded = fqSweepNeeded;
 skh.markSwept = fqMarkSwept;
 skh.LEGACY_SWEEP_LIMIT = FQ_LEGACY_SWEEP_LIMIT;
+// [FORENSIC FIX 2026-12-28] pagination helpers (pure, shared/feed-query-core.mjs)
+skh.normalizeFeedCollectionName = fqNormalizeFeedCollectionName;
+skh.nextRenderLimit = fqNextRenderLimit;
+skh.collectAllPages = fqCollectAllPages;
+skh.rebuildLoadedRange = fqRebuildLoadedRange;
 // [LEGACY DATA] funguo za tab ambazo sweep ya rekodi za zamani imeshafanyika
 // kwenye sesheni hii â€” ili usitumie reads tena kwa kila paint.
 skh._legacySwept = (typeof Set === 'function') ? new Set() : Object.create(null);
+/* [FORENSIC FIX 2026-12-28] Matokeo ya sweep huhifadhiwa kwa funguo ya tab
+   kwenye sesheni hii. KABLA: kurudi kwenye tab ndani ya sesheni moja
+   kulijenga state mpya yenye `legacy: []` na sweep ilirukwa (tayari
+   "imeshasafiriwa") — rekodi za zamani zilipotea tena mpaka restart. SASA
+   state mpya hupandwa kutoka hapa; sweep mpya husasisha hapa. */
+skh._legacyRowsByKey = Object.create(null);
 skh.scoreProduct = scoreProduct;
 skh.productEligible = productEligible;
 skh.psRatingDisplay = psRatingDisplay;
@@ -2406,9 +2417,23 @@ skh.getOwnedDocs = async function getOwnedDocs(col, uid, opts) {
     if (!failed) {
         for (var li = 0; li < legacyFields.length; li++) {
             try {
-                var lq = skh.query(skh.collection(skh.db, col), skh.where(legacyFields[li], '==', uid), skh.limit(legacyLimit));
-                var ls = await skh.getDocs(lq);
-                ls.forEach(function (d) { rows.push({ id: d.id, data: d.data() || {} }); });
+                /* [FORENSIC FIX 2026-12-28] Legacy owner fields pia husomwa kwa
+                   kurasa hadi collection inapoisika. KABLA: risasi moja ya
+                   limit(legacyLimit=300) — muuzaji mwenye rekodi >300 chini ya
+                   sellerId/ownerId alipoteza zote zilizozidi, kimya kimya. */
+                var lcursor = null, lpages = 0;
+                while (lpages < 50) {
+                    var lclauses = [skh.where(legacyFields[li], '==', uid)];
+                    if (lcursor) lclauses.push(skh.startAfter(lcursor));
+                    lclauses.push(skh.limit(pageSize));
+                    var ls = await skh.getDocs(skh.query.apply(null, [skh.collection(skh.db, col)].concat(lclauses)));
+                    ls.forEach(function (d) { rows.push({ id: d.id, data: d.data() || {} }); });
+                    var ldocs = (ls && ls.docs) || [];
+                    lcursor = ldocs.length ? ldocs[ldocs.length - 1] : null;
+                    lpages++;
+                    if (!ls || !(ls.size >= pageSize) || !lcursor) break;
+                    if (lpages >= 50) capped = true;
+                }
             } catch (e) { legacyFailed = true; }
         }
     }
@@ -2544,7 +2569,12 @@ skh._feedCacheKey = function _feedCacheKey(col) {
     const lim = (c === 'all') ? '' : ('|lim' + (skh.currentLimit || 20));
     return c + '|' + mode + '|' + cat + '|' + sub + '|' + sec + lim;
 };
-skh._feedPersistentCache = createPublicFeedCache(skh.safeLocalStorage, { maxAgeMs: 24 * 60 * 60 * 1000, maxEntries: 12, maxItems: 120, maxCharacters: 900000 });
+/* [FORENSIC FIX 2026-12-28] KABLA maxItems=120 na maxCharacters=900000:
+   cache ya kudumu ilikuwa inakata matokeo ya Home (hadi 160+) na kurasa
+   zilizopakiwa, hivyo offline/restart kilionyesha orodha fupi kana kwamba
+   ndiyo yote. SASA mipaka ni kubwa vya kutosha kwa kurasa halisi za
+   soko; localStorage ikijaa, writeStore hurudisha false salama. */
+skh._feedPersistentCache = createPublicFeedCache(skh.safeLocalStorage, { maxAgeMs: 24 * 60 * 60 * 1000, maxEntries: 12, maxItems: 1000, maxCharacters: 4000000 });
 skh._marketNetworkOverride = null;
 skh._marketIsOnline = function _marketIsOnline() {
     return typeof skh._marketNetworkOverride === 'boolean' ? skh._marketNetworkOverride : navigator.onLine !== false;
@@ -2684,7 +2714,9 @@ skh._catalogSearchAugment = async function (base, collectionToFetch, gen, feedGr
     const ST = globalThis.SKHSearchTokens;
     const q = String(skh.searchQuery || '').trim();
     if (!ST || !q) return;
-    const toks = ST.queryTokens(q);
+    /* [FORENSIC FIX 2026-12-28] array-contains-any ina kikomo cha thamani 30
+       kwenye Firestore — kata hapa badala ya query kushindwa kimya. */
+    const toks = (ST.queryTokens(q) || []).slice(0, 30);
     if (!toks.length) return;
     const cols = collectionToFetch === 'all' ? ['products', 'services'] : (['products', 'services'].indexOf(collectionToFetch) !== -1 ? [collectionToFetch] : []);
     if (!cols.length) return;
@@ -2692,14 +2724,28 @@ skh._catalogSearchAugment = async function (base, collectionToFetch, gen, feedGr
     const extra = [];
     for (const col of cols) {
         try {
-            const snap = await skh.getDocs(skh.query(skh.collection(skh.db, col), skh.where('searchTokens', 'array-contains-any', toks), skh.limit(60)));
-            snap.forEach(d => {
-                const it = Object.assign({ id: d.id, collectionName: col }, d.data());
-                if (have[col + '/' + it.id]) return;
-                // [LISTING VISIBILITY 2026-12-25] safu MOJA: bidhaa + huduma + usafiri.
-                if (typeof skh.listingVisible === 'function' && !skh.listingVisible(it)) return;
-                extra.push(it);
-            });
+            /* [FORENSIC FIX 2026-12-28] KABLA: limit(60) moja — bidhaa ya 61+
+               inayolingana na token haikupatikana kwenye search kamwe.
+               SASA kurasa za 100 hadi zinapoisha (bila duplicates). */
+            let _cursor = null, _pages = 0;
+            while (_pages < 50) {
+                const _clauses = [skh.where('searchTokens', 'array-contains-any', toks)];
+                if (_cursor) _clauses.push(skh.startAfter(_cursor));
+                _clauses.push(skh.limit(100));
+                const snap = await skh.getDocs(skh.query.apply(null, [skh.collection(skh.db, col)].concat(_clauses)));
+                snap.forEach(d => {
+                    const it = Object.assign({ id: d.id, collectionName: col }, d.data());
+                    if (have[col + '/' + it.id]) return;
+                    // [LISTING VISIBILITY 2026-12-25] safu MOJA: bidhaa + huduma + usafiri.
+                    if (typeof skh.listingVisible === 'function' && !skh.listingVisible(it)) return;
+                    have[col + '/' + it.id] = 1;
+                    extra.push(it);
+                });
+                const _docs = (snap && snap.docs) || [];
+                _cursor = _docs.length ? _docs[_docs.length - 1] : null;
+                _pages++;
+                if (!snap || !(snap.size >= 100) || !_cursor) break;
+            }
         } catch (e) { console.warn('[search] catalogue query', (e && e.code) || e); }
     }
     // ukurasa mwingine / swali jingine limeshaanza â€” usichore juu yake
@@ -2888,7 +2934,71 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
         if (cached) {
             skh.cachedItems = cached;
             __paint(cached);
-            if (cachedResult.isFresh) return;
+        }
+        /* [FORENSIC FIX 2026-12-28] HOME HAikuwa na pagination ya server:
+           ilikuwa inavuta products 100 / services 30 / drivers 30 MARA MOJA
+           (orderBy createdAt — rekodi za zamani zisizo na createdAt nje),
+           halafu cache ikirudi "fresh" ilirudisha mapema bila kamwe
+           kuomba zaidi. Bidhaa ya 101+ haikuonekana Home kamwe.
+           SASA: state ya Home huhifadhi hati halisi + cursor + hasMore kwa
+           kila collection; scroll (`currentLimit` ikizidi iliyopakiwa)
+           huvuta ukurasa unaofuata wa 20 kwa collection. Legacy sweep ya
+           Home pia ni ya kina (kurasa za 100 hadi inapoisika) badala ya
+           limit(20) moja, na matokeo huhifadhiwa kwenye sesheni. */
+        const _homeCols = ['products', 'services', 'drivers'];
+        const _homeRowsFromState = (st) => {
+            let combined = [];
+            _homeCols.forEach(c => (st.ordered[c] || []).forEach(r => combined.push(r)));
+            if (st.legacyRows && st.legacyRows.length && typeof skh.mergeLegacyRecords === 'function') {
+                combined = skh.mergeLegacyRecords(combined, st.legacyRows, { legacyOnly: true });
+            }
+            combined = combined.filter(d =>
+                d &&
+                (typeof skh._feedPersistentEligible !== 'function' || skh._feedPersistentEligible(d)) &&
+                (typeof skh.listingVisible !== 'function' || skh.listingVisible(d))
+            );
+            return (typeof skh.sortByCreatedSafe === 'function') ? skh.sortByCreatedSafe(combined) : sortByCreated(combined);
+        };
+        const _homeLoadMore = async (st) => {
+            if (!st || st.loading || !st.anyHasMore) return;
+            st.loading = true;
+            try {
+                await Promise.all(_homeCols.map(async (col) => {
+                    if (!st.hasMore[col] || !st.cursors[col]) return;
+                    const snap = await skh.getDocs(skh.query(skh.collection(skh.db, col), skh.orderBy('createdAt', 'desc'), skh.startAfter(st.cursors[col]), skh.limit(20)));
+                    const seen = {};
+                    (st.ordered[col] || []).forEach(r => { seen[r.id] = 1; });
+                    (snap.docs || []).forEach(doc => {
+                        if (!seen[doc.id]) { seen[doc.id] = 1; st.ordered[col].push({ id: doc.id, collectionName: col, ...doc.data() }); }
+                        st.cursors[col] = doc;
+                    });
+                    st.hasMore[col] = !!snap.docs && snap.docs.length === 20;
+                }));
+                st.anyHasMore = _homeCols.some(c => st.hasMore[c]);
+                st.rows = _homeRowsFromState(st);
+                if (__feedGen !== skh._feedGen) return;
+                skh._feedCacheSet(cacheKey, st.rows);
+                skh.cachedItems = st.rows;
+                __paint(st.rows);
+            } catch (e) {
+                console.warn('[loadMainFeed] Home ukurasa unaofuata umeshindikana:', e);
+            } finally {
+                st.loading = false;
+            }
+        };
+        const _existingHome = skh._homeFeedState;
+        if (_existingHome && _existingHome.loadedOnce) {
+            if ((skh.currentLimit || 20) > _existingHome.rows.length && _existingHome.anyHasMore) {
+                _homeLoadMore(_existingHome);
+                return;
+            }
+            if (cachedResult.isFresh && _existingHome.rows.length) {
+                skh.cachedItems = _existingHome.rows;
+                __paint(_existingHome.rows);
+                return;
+            }
+            // cache imeshapitwa na muda wake: endelea kwenye refetch ya awali
+            // (tabia ya awali), lakini legacy hutoka kwenye kumbukumbu ya sesheni.
         }
         const safeSnap = q => skh.getDocs(q).then(snapshot => ({ snapshot })).catch(error => ({ error }));
         Promise.all([
@@ -2898,58 +3008,70 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
         ]).then(async (results) => {
             let combinedData = [];
             const colNames = ['products', 'services', 'drivers'];
+            const homeState = {
+                loadedOnce: true, loading: false,
+                ordered: { products: [], services: [], drivers: [] },
+                cursors: {}, hasMore: {}, anyHasMore: false,
+                legacyRows: [], rows: []
+            };
+            const initialLimits = { products: 100, services: 30, drivers: 30 };
             results.forEach((result, index) => {
-                if (!result.snapshot) return;
+                const col = colNames[index];
+                if (!result.snapshot) { homeState.hasMore[col] = false; return; }
+                homeState.hasMore[col] = result.snapshot.size === initialLimits[col];
                 result.snapshot.forEach(doc => {
-                    combinedData.push({ id: doc.id, collectionName: colNames[index], ...doc.data() });
+                    const row = { id: doc.id, collectionName: col, ...doc.data() };
+                    combinedData.push(row);
+                    homeState.ordered[col].push(row);
+                    homeState.cursors[col] = doc;
                 });
             });
+            homeState.anyHasMore = _homeCols.some(c => homeState.hasMore[c]);
             // Legacy sweep: leta rekodi za zamani bila kuvunja feed ya kawaida.
             try {
                 if (typeof skh.sweepCacheKey === 'function') {
                     const _sweepKey = skh.sweepCacheKey('all');
-
-                    if (typeof skh.sweepNeeded !== 'function' || skh.sweepNeeded(_sweepKey, skh._legacySwept)) {
-                        const _sweeps = await Promise.all([
-                            safeSnap(skh.query(skh.collection(skh.db, 'products'), skh.limit(skh.LEGACY_SWEEP_LIMIT || 20))),
-                            safeSnap(skh.query(skh.collection(skh.db, 'services'), skh.limit(skh.LEGACY_SWEEP_LIMIT || 20))),
-                            safeSnap(skh.query(skh.collection(skh.db, 'drivers'), skh.limit(skh.LEGACY_SWEEP_LIMIT || 20)))
-                        ]);
-
-                        const _legacyNames = ['products', 'services', 'drivers'];
+                    const _cachedLegacy = skh._legacyRowsByKey && skh._legacyRowsByKey[_sweepKey];
+                    if (_cachedLegacy && _cachedLegacy.length) {
+                        homeState.legacyRows = _cachedLegacy.slice();
+                    } else if (typeof skh.sweepNeeded !== 'function' || skh.sweepNeeded(_sweepKey, skh._legacySwept)) {
+                        /* [FORENSIC FIX 2026-12-28] KABLA: limit(20) moja kwa kila
+                           collection (hati 20 za kwanza kwa jina) — rekodi za
+                           zamani zilizo nje ya hizo hazikuonekana Home kamwe.
+                           SASA: kurasa za LEGACY_SWEEP_LIMIT hadi zinapoisha. */
                         let legacyRows = [];
-
-                        _sweeps.forEach((result, index) => {
-                            if (!result || !result.snapshot) return;
-
-                            result.snapshot.forEach(doc => {
-                                legacyRows.push({
-                                    id: doc.id,
-                                    collectionName: _legacyNames[index],
-                                    ...doc.data()
-                                });
+                        let sweepComplete = true;
+                        for (const col of _homeCols) {
+                            const collected = await (typeof skh.collectAllPages === 'function'
+                                ? skh.collectAllPages(async (cursorDoc, pageSize) => {
+                                    const clauses = [];
+                                    if (cursorDoc) clauses.push(skh.startAfter(cursorDoc));
+                                    clauses.push(skh.limit(pageSize));
+                                    const snap2 = await skh.getDocs(skh.query(skh.collection(skh.db, col), ...clauses));
+                                    return snap2.docs || [];
+                                }, { pageSize: skh.LEGACY_SWEEP_LIMIT || 100 })
+                                : { docs: [], exhausted: false });
+                            if (!collected.exhausted) sweepComplete = false;
+                            (collected.docs || []).forEach(doc => {
+                                legacyRows.push({ id: doc.id, collectionName: col, ...doc.data() });
                             });
-                        });
-
-                        const _sweepComplete = _sweeps.every(result =>
-                            result && result.snapshot
-                        );
-
-                        if (_sweepComplete && typeof skh.markSwept === 'function') {
+                        }
+                        if (sweepComplete && typeof skh.markSwept === 'function') {
                             skh.markSwept(_sweepKey, skh._legacySwept);
                         }
-
                         legacyRows = legacyRows.filter(d =>
                             d && typeof skh.isLegacyRecord === 'function' && skh.isLegacyRecord(d)
                         );
-
-                        if (legacyRows.length && typeof skh.mergeLegacyRecords === 'function') {
-                            combinedData = skh.mergeLegacyRecords(combinedData, legacyRows, { legacyOnly: true });
-                        }
+                        homeState.legacyRows = legacyRows;
+                        if (skh._legacyRowsByKey) skh._legacyRowsByKey[_sweepKey] = legacyRows.slice();
                     }
                 }
             } catch (e) {
                 // Legacy sweep ni nyongeza; kosa lake halivunji Home.
+            }
+
+            if (homeState.legacyRows.length && typeof skh.mergeLegacyRecords === 'function') {
+                combinedData = skh.mergeLegacyRecords(combinedData, homeState.legacyRows, { legacyOnly: true });
             }
 
             // Ondoa rekodi zisizostahili kuonekana kwenye feed.
@@ -2960,6 +3082,8 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
             );
 
             combinedData = (typeof skh.sortByCreatedSafe === 'function') ? skh.sortByCreatedSafe(combinedData) : sortByCreated(combinedData);
+            homeState.rows = combinedData;
+            skh._homeFeedState = homeState;
 
             const complete = results.every(result => result && result.snapshot);
             const serverConfirmed = complete && results.every(result =>
@@ -3015,6 +3139,8 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
             } else if (results.some(result => result && result.error)) {
                 showFeedNotice('Baadhi ya sehemu hazijapakiwa. Jaribu tena ukiwa na mtandao.');
             }
+        }).catch((err) => {
+            showFeedError((err && err.message) ? err.message : 'Angalia muunganisho wa mtandao.');
         }).catch((err) => {
             showFeedError((err && err.message) ? err.message : 'Angalia muunganisho wa mtandao.');
         });
@@ -3102,22 +3228,33 @@ let qNormal, qLegacy;
         if (!active() || state.loading) return;
         if (!state.hasMore) { paint(); return; }
         state.loading = true; state.error = false;
-        const version = state.version, cursor = state.cursor;
+        const version = state.version;
+        let serverConfirmedPage = false;
         try {
-            const snapshot = await skh.getDocs(skh.query(qNormal, skh.startAfter(cursor), skh.limit(20)));
-            if (!active() || version !== state.version) return;
-            const docs = snapshot.docs;
-            const knownIds = new Set(state.docs.map(doc => doc.id));
-            docs.forEach(doc => {
-                if (!knownIds.has(doc.id)) {
-                    knownIds.add(doc.id);
-                    state.docs.push(doc);
-                }
-            });
-            if (docs.length) state.cursor = docs[docs.length - 1];
-            state.hasMore = docs.length === 20;
+            /* [FORENSIC FIX 2026-12-28] KABLA: simu moja ilipakia ukurasa MOJA wa
+               20, lakini `renderLimit`/`currentLimit` inaweza kuruka zaidi ya
+               20 kwa hatua moja (bottomTrigger + lazy sentinel pamoja).
+               SASA: endelea kwa cursor hadi idadi iliyopakiwa ifikie
+               renderLimit au server iishe — hakuna kurasa zilizorukwa. */
+            while (active() && version === state.version && state.hasMore && state.docs.length < state.renderLimit) {
+                const cursor = state.cursor;
+                const snapshot = await skh.getDocs(skh.query(qNormal, skh.startAfter(cursor), skh.limit(20)));
+                if (!active() || version !== state.version) return;
+                serverConfirmedPage = !!(snapshot.metadata && snapshot.metadata.fromCache === false);
+                const docs = snapshot.docs;
+                const knownIds = new Set(state.docs.map(doc => doc.id));
+                docs.forEach(doc => {
+                    if (!knownIds.has(doc.id)) {
+                        knownIds.add(doc.id);
+                        state.docs.push(doc);
+                    }
+                });
+                if (docs.length) state.cursor = docs[docs.length - 1];
+                state.hasMore = docs.length === 20;
+                if (!docs.length) break;
+            }
             const rows = rowsFromState();
-            if (snapshot.metadata && snapshot.metadata.fromCache === false && rows.length) skh._feedPersistentSet(cacheKey, rows);
+            if (serverConfirmedPage && rows.length) skh._feedPersistentSet(cacheKey, rows);
             paint();
         } catch (err) {
             if (!active() || version !== state.version) return;
@@ -3137,23 +3274,90 @@ let qNormal, qLegacy;
     window.unsubscribeFeed = skh.onSnapshot(skh.query(qNormal, skh.limit(20)), { includeMetadataChanges: true }, (snapshot) => {
         if (!active()) return;
         state.version++; state.loading = false; state.error = false;
-        state.docs = snapshot.docs.slice();
-        state.cursor = state.docs.length ? state.docs[state.docs.length - 1] : null;
-        state.hasMore = state.docs.length === 20;
-        const rows = rowsFromState();
-        const serverConfirmed = snapshot.metadata && snapshot.metadata.fromCache === false;
-        if (serverConfirmed && rows.length) skh._feedPersistentSet(cacheKey, rows);
-        if (serverConfirmed && !rows.length) skh._feedPersistentClearKey(cacheKey);
-        if (!serverConfirmed && !rows.length) {
-            const saved = skh._feedPersistentGet(cacheKey);
-            if (saved && saved.length) {
-                skh.cachedItems = saved;
-                __paint(saved);
-                showFeedNotice('Taarifa zilizohifadhiwa zinaonyeshwa wakati soko linasawazishwa.');
-                return;
+        const firstDocs = snapshot.docs.slice();
+        const applySnapshot = (docsList, snapForMeta) => {
+            state.docs = docsList.slice();
+            state.cursor = state.docs.length ? state.docs[state.docs.length - 1] : null;
+            state.hasMore = state.docs.length === 20 || (docsList.length > 20 && docsList.length === state.docs.length && snapForMeta && snapForMeta.size === 20);
+            const rows = rowsFromState();
+            const serverConfirmed = snapForMeta && snapForMeta.metadata && snapForMeta.metadata.fromCache === false;
+            if (serverConfirmed && rows.length) skh._feedPersistentSet(cacheKey, rows);
+            if (serverConfirmed && !rows.length) skh._feedPersistentClearKey(cacheKey);
+            if (!serverConfirmed && !rows.length) {
+                const saved = skh._feedPersistentGet(cacheKey);
+                if (saved && saved.length) {
+                    skh.cachedItems = saved;
+                    __paint(saved);
+                    showFeedNotice('Taarifa zilizohifadhiwa zinaonyeshwa wakati soko linasawazishwa.');
+                    return;
+                }
             }
+            paint();
+        };
+        /* [FORENSIC FIX 2026-12-28] CHANZO KIKUU CHA "ZAMANI ZINAPOTEA":
+           KABLA handler ilifanya `state.docs = snapshot.docs.slice()` —
+           ukurasa wa kwanza (20) pekee. Mtumiaji akishasogeza na kupakia
+           kurasa 2-5, tukio lolote la realtime (bidhaa mpya, kurekebisha,
+           like/comment inayogusa hati ya ukurasa wa kwanza) lilikuwa
+           linarudisha state kuwa 20 na kurasa zilizopakiwa zilipotea UI.
+           SASA: ikiwa mtumiaji amepakia zaidi ya ukurasa wa kwanza, masafa
+           yale yale hujengwa upya kwa cursor kutoka ukurasa mpya wa
+           kwanza (rebuildLoadedRange) — hakuna kurasa zinazofutwa, hakuna
+           duplicates, na hasMore inabaki sahihi. Ikiwa ukurasa wa kwanza
+           wenyewe ni mdogo kuliko 20, collection imeisha — kubadilisha
+           ndiko sahihi. Matukio mapya wakati wa rebuild huhifadhiwa na
+           kutumiwa mara rebuild inapomalizika. */
+        if (state.docs.length <= 20 || firstDocs.length < 20) {
+            applySnapshot(firstDocs, snapshot);
+            return;
         }
-        paint();
+        if (state._rebuildQueued) {
+            state._pendingFirstDocs = firstDocs;
+            state._pendingSnapshot = snapshot;
+            return;
+        }
+        state._rebuildQueued = true;
+        const loadedTarget = state.docs.length;
+        const runRebuild = async (first, snap) => {
+            const versionAtStart = state.version;
+            try {
+                const rebuilt = await (typeof skh.rebuildLoadedRange === 'function'
+                    ? skh.rebuildLoadedRange(first, loadedTarget, async (cursorDoc, lim) => {
+                        const s = await skh.getDocs(skh.query(qNormal, skh.startAfter(cursorDoc), skh.limit(lim || 20)));
+                        return s.docs;
+                    }, { pageSize: 20 })
+                    : null);
+                if (!active()) return;
+                if (state.version !== versionAtStart && state._pendingFirstDocs) {
+                    const nf = state._pendingFirstDocs, ns = state._pendingSnapshot;
+                    state._pendingFirstDocs = null; state._pendingSnapshot = null;
+                    return runRebuild(nf, ns);
+                }
+                if (state.version !== versionAtStart) return;
+                if (rebuilt && rebuilt.docs && rebuilt.docs.length) {
+                    state.docs = rebuilt.docs;
+                    state.cursor = rebuilt.cursor;
+                    state.hasMore = rebuilt.hasMore;
+                    const rows = rowsFromState();
+                    const serverConfirmed = snap && snap.metadata && snap.metadata.fromCache === false;
+                    if (serverConfirmed && rows.length) skh._feedPersistentSet(cacheKey, rows);
+                    paint();
+                } else {
+                    applySnapshot(first, snap);
+                }
+            } catch (e) {
+                if (active() && state.version === versionAtStart) applySnapshot(first, snap);
+            } finally {
+                state._rebuildQueued = false;
+                if (state._pendingFirstDocs && active()) {
+                    const nf = state._pendingFirstDocs, ns = state._pendingSnapshot;
+                    state._pendingFirstDocs = null; state._pendingSnapshot = null;
+                    state._rebuildQueued = true;
+                    runRebuild(nf, ns);
+                }
+            }
+        };
+        runRebuild(firstDocs, snapshot);
     }, (err) => {
         if (!active()) return;
         state.hasMore = false;
@@ -3169,16 +3373,23 @@ let qNormal, qLegacy;
     // ilikuwa KIKOMO HALISI: rekodi ya 21 na zaidi haikuonekana, hata kama
     // ilikuwa ipo kwenye Firestore. Sasa inasoma kurasa kadhaa kwa
     // `startAfter(lastDoc)`, hadi ukurasa mdogo kuliko kikomo AU kikomo cha
-    // kurasa (`LEGACY_SWEEP_MAX_PAGES`) kinafikiwa. Kikomo hiki ni ya KUKOMA â€”
-    // kuorodhesha KILA rekodi bado kunahitaji backfill ya `createdAt`.
+    // kurasa kinafikiwa. [FORENSIC FIX 2026-12-28] kikomo cha kurasa kimeondolewa:
+    // sweep ni ya kina hadi ukurasa mdogo; backfill ya createdAt itaifanya isi hitajike.
     (function legacySweep() {
         try {
             if (!qLegacy || typeof skh.getDocs !== 'function') return;
             const sweepKey = skh.sweepCacheKey(collectionToFetch, {
                 category: skh.activeCategory, mode: currentActiveMode,
                 section: skh.activeDeliverySection });
+            /* [FORENSIC FIX 2026-12-28] Sweep ikishafanyika kwenye sesheni hii,
+               rudisha matokeo yake kutoka kumbukumbu badala ya kurudi bila
+               chochote (state mpya ya tab ina legacy:[]). */
             if (typeof skh.sweepNeeded === 'function'
-                && !skh.sweepNeeded(sweepKey, skh._legacySwept)) return;
+                && !skh.sweepNeeded(sweepKey, skh._legacySwept)) {
+                const _cachedLegacy = skh._legacyRowsByKey && skh._legacyRowsByKey[sweepKey];
+                if (_cachedLegacy && _cachedLegacy.length) { state.legacy = _cachedLegacy.slice(); paint(); }
+                return;
+            }
 
             const legacyPage = (after) => {
                 const parts = [skh.collection(skh.db, collectionToFetch)];
@@ -3213,15 +3424,20 @@ let qNormal, qLegacy;
                 skh.getDocs(legacyPage(cursor)).then((snap) => {
                     if (!active()) return;
                     const n = collect(snap);
+                    /* [FORENSIC FIX 2026-12-28] Onyesha kilichopatikana page kwa
+                       page, na uendelee hadi collection inapoisika (hakuna
+                       kikomo cha kurasa 5 / hati 100 tena). */
+                    if (rows.length) { state.legacy = rows.slice(); paint(); }
                     if (typeof skh.shouldSweepMore === 'function'
                         && skh.shouldSweepMore(n, page, {
-                            limit: skh.LEGACY_SWEEP_LIMIT || 20,
-                            maxPages: skh.LEGACY_SWEEP_MAX_PAGES || 5 })) {
+                            limit: skh.LEGACY_SWEEP_LIMIT || 100,
+                            maxPages: skh.LEGACY_SWEEP_MAX_PAGES })) {
                         page++;
                         next();
                         return;
                     }
-                    if (skh.markSwept) skh.markSwept(sweepKey, skh._legacySwept);
+                    if (n < (skh.LEGACY_SWEEP_LIMIT || 100) && skh.markSwept) skh.markSwept(sweepKey, skh._legacySwept);
+                    if (skh._legacyRowsByKey) skh._legacyRowsByKey[sweepKey] = rows.slice();
                     if (!rows.length) return;
                     state.legacy = rows;
                     paint();
@@ -4426,7 +4642,14 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
         // (sababu: query yenye constraint mbili zinazohitaji composite index).
         // Sasa: wakati huenda kwenye data ya jedwali liliyopo (cachedItems zimehifadhiwa),
         // kwa hiyo onyesha kadi zilizopo badala ya kuachwa na upau wa "Inapakia" peke yake.
-        const __prior = (skh.cachedItems || []).filter((p) => (__normalizeFeedCollection(p.collectionName) || p.collectionName) === __wantCollection);
+        /* [FORENSIC FIX 2026-12-28] __normalizeFeedCollection haikuwa imefafanuliwa
+           popote (ReferenceError iliyomezwa kimya) na __wantCollection haikuwa
+           imefafanuliwa kwenye scope hii. Sasa husaidiziwa na
+           normalizeFeedCollectionName kutoka shared/feed-query-core.mjs. */
+        const __wantCollection2 = (typeof skh.normalizeFeedCollectionName === 'function')
+            ? skh.normalizeFeedCollectionName(skh.currentFeedCollection || 'all')
+            : (skh.currentFeedCollection || 'all');
+        const __prior = (skh.cachedItems || []).filter((p) => ((typeof skh.normalizeFeedCollectionName === 'function' ? skh.normalizeFeedCollectionName(p.collectionName) : p.collectionName) || p.collectionName) === __wantCollection2);
         const __priorVisible = __prior.slice(0, Math.max(skh.currentLimit || 20, 0));
         if (__priorVisible.length) {
             feedGrid.innerHTML = __priorVisible.map((item) => skh.renderCardHTML(item)).join('');
@@ -4507,17 +4730,33 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
 window.skhRetryFeedPage = function () { if (skh._tabFeed && skh._tabFeed.active) skh._tabFeed.more(); };
 window.skhFeedShowMore = function () {
     try {
+        /* [FORENSIC FIX 2026-12-28] KABLA hapa kulikuwa na ReferenceError:
+           `__normalizeFeedCollection` haikufafanuliwa popote, na try/catch
+           ilikuwa inaimeza kimya — "onyesha zaidi"/scroll haikuwahi
+           kuongeza ukurasa kwenye feed ya kawaida. Pia kikomo kilikuwa
+           kinakazwa hadi idadi iliyopakiwa tayari. Sasa husaidiziwa na
+           nextRenderLimit kutoka shared/feed-query-core.mjs. */
         if (skh._tabFeed && skh._tabFeed.active && skh._tabFeed.loading) return;
         /* [TATIZO 3 - MAREKEBISHO] Ukosefu wa idadi ya rekodi zilizofanyika filter
            (kwa mfano HUDUMA = 4) ulikuwa na `currentLimit` kiongezeke bila kusudi:
            kila hatua iliongeza 20 zaidi kwenye 20, hivyo "left" haikuwa isiwatke.
            Sasa kikomo hujikinga kwa idadi halisi ya rekodi zilizofanyika filter. */
-        const __want = __normalizeFeedCollection(skh.currentFeedCollection || 'all') || (skh.currentFeedCollection || 'all');
-        const __src = (__want === 'all') ? (skh.cachedItems || []) : (skh.cachedItems || []).filter((p) => (__normalizeFeedCollection(p.collectionName) || p.collectionName) === __want);
+        const __norm = (typeof skh.normalizeFeedCollectionName === 'function') ? skh.normalizeFeedCollectionName : null;
+        const __want = (__norm ? __norm(skh.currentFeedCollection || 'all') : (skh.currentFeedCollection || 'all')) || (skh.currentFeedCollection || 'all');
+        const __src = (__want === 'all') ? (skh.cachedItems || []) : (skh.cachedItems || []).filter((p) => (((__norm ? __norm(p.collectionName) : p.collectionName) || p.collectionName) === __want));
         const __have = __src.length;
         const __cur = Math.max(20, skh.currentLimit || 20);
-        if (__have && __cur >= __have && !(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.hasMore)) return;
-        skh.currentLimit = (__have ? Math.min(__cur + 20, __have) : __cur + 20);
+        const __tabHasMore = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.hasMore);
+        const __homeHasMore = !!((skh.currentFeedCollection || 'all') === 'all' && skh._homeFeedState && skh._homeFeedState.anyHasMore);
+        const __hasMore = __tabHasMore || __homeHasMore;
+        if (typeof skh.nextRenderLimit === 'function') {
+            const __next = skh.nextRenderLimit(__cur, __have, __hasMore, 20);
+            if (!__next) return;
+            skh.currentLimit = __next;
+        } else {
+            if (__have && __cur >= __have && !__hasMore) return;
+            skh.currentLimit = (__have ? Math.min(__cur + 20, __have) : __cur + 20);
+        }
         skh.loadMainFeed(skh.currentFeedCollection || 'all');
     } catch (e) {}
 };

@@ -80,6 +80,30 @@ function section(id, title, more, icon, moreLabel) {
     return s;
 }
 async function q(col, ...c) { try { return (await skh.getDocs(skh.query(skh.collection(skh.db, col), ...c))).docs.map(d => Object.assign({ id: d.id }, d.data())); } catch (e) { return []; } }
+/* [FORENSIC FIX 2026-12-28] Rails za Home zilikuwa na limit(60/40) moja —
+   bidhaa ya 61+ haikuweza kamwe kuwa kwenye safu hata kama ilikuwa na
+   views nyingi. SASA: kusoma kurasa zote hadi zinapoisha (kikomo cha
+   usalama 1000), kisha kichujio/pangilio kilichopo sana kinafanya kazi
+   juu ya seti kamili. */
+async function qAll(col, extraClauses) {
+    var collected = [], seen = {}, cursor = null, pages = 0;
+    while (pages < 50) {
+        var clauses = (extraClauses || []).slice();
+        if (cursor) clauses.push(skh.startAfter(cursor));
+        clauses.push(skh.limit(100));
+        var snap = null;
+        try { snap = await skh.getDocs(skh.query(skh.collection(skh.db, col), ...clauses)); } catch (e) { break; }
+        var docs = (snap && snap.docs) || [];
+        docs.forEach(function (d) {
+            if (!seen[d.id]) { seen[d.id] = 1; collected.push(Object.assign({ id: d.id }, d.data())); }
+            cursor = d;
+        });
+        pages++;
+        if (collected.length >= 1000) break;
+        if (!(snap && snap.size >= 100)) break;
+    }
+    return collected;
+}
 
 /* [OWNER CARD STYLE 2026-11-20] Nyumbani: safu TATU kama mfano wa mmiliki — Bidhaa · Huduma · Usafiri.
    Kila safu inateleza pembeni, ina "Ona Zote" (inafungua tab husika) na inatumia KADI ILEILE ya soko
@@ -97,21 +121,21 @@ async function buildPopular() {
     const s = section('skhHomePopular', 'Bidhaa', "updateApp('bidhaa')", 'package', 'Ona Zote'); if (!s) return;
     s.classList.add('shx-rail');
     const eligible = (p) => liveProduct(p) && (typeof skh.productEligible !== 'function' || skh.productEligible(p));
-    const list = (await q('products', skh.limit(60))).filter(p => eligible(p) && pic(p) && !(p.saleMode && p.saleMode !== 'free_market' && p.saleMode !== 'wholesale'));
+    const list = (await qAll('products', [])).filter(p => eligible(p) && pic(p) && !(p.saleMode && p.saleMode !== 'free_market' && p.saleMode !== 'wholesale'));
     list.sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     rail(s, list.slice(0, RAIL_LIMIT), 'products', 'Bidhaa');
 }
 async function buildServicesRail() {
     const s = section('skhHomeServices', 'Huduma', "updateApp('services')", 'wrench', 'Ona Zote'); if (!s) return;
     s.classList.add('shx-rail');
-    const list = withPicFirst((await q('services', skh.limit(40))).filter(eligibleService));
+    const list = withPicFirst((await qAll('services', [])).filter(eligibleService));
     rail(s, list.slice(0, RAIL_LIMIT), 'services', 'Huduma');
 }
 async function buildTransportRail() {
     const s = section('skhHomeTransport', 'Usafiri', "updateApp('delivery')", 'truck', 'Ona Zote'); if (!s) return;
     s.classList.add('shx-rail');
     const ok = (x) => x && !x.archivedAt && !x.adminHidden && !['suspended', 'archived', 'deleted', 'inactive'].includes(String(x.status || '').toLowerCase()) && x.isOnline !== false;
-    const list = withPicFirst((await q('drivers', skh.limit(40))).filter(ok));
+    const list = withPicFirst((await qAll('drivers', [])).filter(ok));
     rail(s, list.slice(0, RAIL_LIMIT), 'drivers', 'Usafiri');
 }
 

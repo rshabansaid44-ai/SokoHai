@@ -68,20 +68,40 @@ import { skh } from './00-bootstrap.js';
     }
     async function getProducts(uid) {
         var byId = {}, rawCount = 0;
-        try {
-            // [FIX 2026-09] Hakuna orderBy — inaepuka hitaji la composite index; panga hapa.
-            var q = skh.query(skh.collection(skh.db, 'products'), skh.where('userId', '==', uid), skh.limit(120));
+        /* [FORENSIC FIX 2026-12-28] KABLA: limit(120) moja kwa kila owner field --
+           muuzaji mwenye bidhaa >120 al-ionyesha duka fupi kana kwamba ndilo
+           lote, na `capped` ilikuwa tu kwenye kitu cha ndani. SASA: kurasa
+           za 100 hadi inapoisika (collectAllPages) kwa userId na sellerId,
+           na `capped` ni kweli TU ikiwa kikomo cha usalama kimefikiwa. */
+        async function fetchAllWhere(field) {
+            if (typeof skh.collectAllPages === 'function') {
+                var res = await skh.collectAllPages(async function (cursorDoc, pageSize) {
+                    var clauses = [skh.where(field, '==', uid)];
+                    if (cursorDoc) clauses.push(skh.startAfter(cursorDoc));
+                    clauses.push(skh.limit(pageSize));
+                    var snap = await skh.getDocs(skh.query.apply(null, [skh.collection(skh.db, 'products')].concat(clauses)));
+                    return (snap && snap.docs) || [];
+                }, { pageSize: 100 });
+                return { docs: res.docs, truncated: res.truncated, count: res.docs.length };
+            }
+            var q = skh.query(skh.collection(skh.db, 'products'), skh.where(field, '==', uid), skh.limit(120));
             var s = await skh.getDocs(q);
-            rawCount = s.size || 0;
-            s.forEach(function (d) { byId[d.id] = Object.assign({}, d.data(), { id: d.id }); });
+            return { docs: (s && s.docs) || [], truncated: (s && s.size >= 120), count: (s && s.size) || 0 };
+        }
+        var capped = false;
+        try {
+            var r1 = await fetchAllWhere('userId');
+            rawCount = r1.count;
+            capped = !!r1.truncated;
+            r1.docs.forEach(function (d) { byId[d.id] = Object.assign({}, d.data(), { id: d.id }); });
         } catch (e) {
             console.warn('[seller-store] getProducts kosa:', e && (e.code || e.message) ? (e.code || e.message) : 'unknown');
             return { items: [], failed: true, capped: false };
         }
         try {
-            var q2 = skh.query(skh.collection(skh.db, 'products'), skh.where('sellerId', '==', uid), skh.limit(120));
-            var s2 = await skh.getDocs(q2);
-            s2.forEach(function (d) {
+            var r2 = await fetchAllWhere('sellerId');
+            if (r2.truncated) capped = true;
+            r2.docs.forEach(function (d) {
                 var row = d.data() || {};
                 // a sellerId-only legacy row belongs to this seller only when it names no OTHER userId
                 if (row.userId && row.userId !== uid) return;
@@ -89,8 +109,12 @@ import { skh } from './00-bootstrap.js';
             });
         } catch (e) { /* legacy lookup is optional */ }
         var list = Object.keys(byId).map(function (k) { return byId[k]; }).filter(storeVisible);
-        list.sort(function (a, b) { return (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0); });
-        return { items: list, failed: false, capped: rawCount >= 120 };
+        list.sort(function (a, b) {
+            var ta = Date.parse(a.createdAt) || 0, tb = Date.parse(b.createdAt) || 0;
+            if (tb !== ta) return tb - ta;
+            return String(a.id) < String(b.id) ? -1 : 1;
+        });
+        return { items: list, failed: false, capped: capped };
     }
 
     async function getOrdersAgg(uid) {

@@ -141,8 +141,22 @@ async function purchases() {
       <table class="gsx-table"><thead><tr><th>Msambazaji / bidhaa</th><th>Jumla</th><th>Hali</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="4">Hakuna manunuzi. Anza na pendekezo la ununuzi.</td></tr>'}</tbody></table>`;
 }
 async function products() {
-    const snap = await sub('products', skh.limit(100));
-    const ids = snap.docs.map(d => d.data());
+    /* [FORENSIC FIX 2026-12-28] KABLA: limit(100) moja -- bidhaa za group
+       zaidi ya 100 zilipotea kwenye jedwali hili. SASA: kurasa zote. */
+    let ids = [];
+    if (typeof skh.collectAllPages === 'function') {
+        const res = await skh.collectAllPages(async function (cursorDoc, pageSize) {
+            const clauses = [];
+            if (cursorDoc) clauses.push(skh.startAfter(cursorDoc));
+            clauses.push(skh.limit(pageSize));
+            const snap2 = await skh.getDocs(skh.query(skh.collection(skh.db, 'group_soko', G.id, 'products'), ...clauses));
+            return (snap2 && snap2.docs) || [];
+        }, { pageSize: 100, maxDocs: 5000 });
+        ids = (res.docs || []).map(d => d.data());
+    } else {
+        const snap = await sub('products', skh.limit(100));
+        ids = snap.docs.map(d => d.data());
+    }
     const r = role();
     return `<p class="lvx-muted">Bidhaa za group zinauzwa kwenye soko la SokoHai lililopo (search, kikapu, oda, SokoPay). Kila bidhaa inaonyesha kuwa ni ya group au ya msambazaji.</p>
       <table class="gsx-table"><thead><tr><th>Bidhaa</th><th>Umiliki</th></tr></thead><tbody>${ids.map(p => `<tr><td><a href="#" onclick="openProduct('${esc(p.productId)}','products');return false">${esc(p.productId)}</a></td><td>${p.ownership === 'consignment' ? 'Kwa niaba ya msambazaji' : 'Mali ya group'}</td></tr>`).join('') || '<tr><td colspan="2">Hakuna bidhaa bado.</td></tr>'}</tbody></table>

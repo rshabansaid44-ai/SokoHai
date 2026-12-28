@@ -22,39 +22,44 @@
      3. Matokeo huchanganywa na kuchujwa kwa ID, kisha kupangwa na
         `sortByCreatedSafe` (rekodi za zamani ziko mwisho, bila NaN).
 
-   KUKOSEMA UKWELI (mudzu):
-     Sweep ni KIUNDA — `LEGACY_SWEEP_LIMIT` documents kwa kila tab kwa kila
-     sesheni, si collection nzima. Inaonyesha sampuli ya rekodi za zamani
-     bila kuharibu gharama ya reads. Kuorodha ZAKATI ZOTE kunahitaji
-     mojawapo kati ya:
-       (a) backfill ya `createdAt` kwenye production — ANDIKA kwenye DB,
-           inahitaji idhini yako + backup; au
-       (b) migration script ya mara moja.
-     Hakuna yoyote imefanywa hapa.
+   KUKOSEMA UKWELI (mudzu) [imesasishwa 2026-12-28]:
+     Sweep SASA ni ya kina kwa vichujio vilivyochaguliwa (exhaustive):
+     kurasa za `LEGACY_SWEEP_LIMIT` kwa `startAfter` hadi collection
+     inapoisha, mara moja kwa kila tab kwa kila sesheni. Hii inasoma kila
+     document inayolingana na vichujio mara moja — gharama ya ziada
+     dhidi ya uhakika kwamba hakuna rekodi ya zamani iliyofichwa.
+     Chaguo la kudumu la baadaye (linahitaji idhini ya mmiliki + backup,
+     halikufanywa hapa): backfill ya `createdAt` kwenye production
+     ambayo itairejesha njia ya `orderBy` peke yake bila sweep.
 
    Moduli hii ni SAFI: hakuna Firebase, hakuna DOM, hakuna `Date.now()`
    kwenye mipango ya query — inaweza kupimwa kando.
    ============================================================================ */
 
-/** Idadi ya juu ya documents za sweep moja kwa kila tab kwa kila sesheni. */
-export const LEGACY_SWEEP_LIMIT = 20;
+/**
+ * [FORENSIC FIX 2026-12-28] Ukubwa wa ukurasa wa sweep (SI kikomo cha jumla).
+ * KABLA ya marekebisho haya sweep ilikuwa na kikomo HALISI: kurasa 5 × 20
+ * = documents 100 za kwanza kwa mpangilio wa jina la hati zilichunguzwa,
+ * na rekodi ya zamani iliyo nje ya hizo 100 haikuonekana kamwe — hata kama
+ * ilikuwa kwenye Firestore. SASA sweep ni ya kina (exhaustive): inasoma
+ * kurasa kwa `startAfter(lastDoc)` hadi ukurasa mdogo kuliko ukubwa wa
+ * ukurasa (yaani collection imeisha kwa vichujio hivyo). Gharama: chujio
+ * lililochaguliwa husomwa mara moja kwa kila tab kwa kila sesheni, na
+ * matokeo huhifadhiwa kwenye kumbukumbu ya sesheni (`_legacyRowsByKey`
+ * kwenye 00-bootstrap.js) ili kurudi kwenye tab kusirejee reads.
+ * Backfill ya `createdAt` kwenye production (inahitaji idhini ya mmiliki)
+ * itaifanya sweep hii hitajiki tena siku za usoni — si sehemu ya fix hii.
+ */
+export const LEGACY_SWEEP_LIMIT = 100;
 
 /**
- * [LEGACY PAGINATION 2026-12-26] Idadi ya JUJU ya kurasa zinazosomwa kwa sweep.
- *
- * KABLA: sweep ilipiga `getDocs(qLegacy)` MARA MOJA na `limit(20)`, bila
- * `startAfter` wala kurudisha. Hivyo `LEGACY_SWEEP_LIMIT` ilikuwa KIKOMO HALISI
- * kwa kila mkusanyiko — rekodi ya 21 na zaidi haikuonekana, hata kama ilikuwa
- * ipo kwenye Firestore. Hii ndiyo sababu ya "data iko kwenye mfumo lakini
- * haionekani kwenye feed" kwa matangazo ya zamani.
- *
- * SASA: sweep inasoma kurasa kadhaa kwa `startAfter(lastDoc)` hadi:
- *   - ukurasa mdogo kuliko kikomo (hakuna zaidi), au
- *   - kikomo cha kurasa kinafikiwa (usalama dhidi ya gharama za kusubiri).
- * Kikomo hiki ni ya KUKOMA — si ya kusoma kila kitu. Kuorodhesha KILA rekodi
- * bado kunahitaji backfill ya `createdAt` kwenye production.
+ * [FORENSIC FIX 2026-12-28] Kikomo cha kurasa za sweep: HAKUNA kikomo
+ * (Infinity). KABLA: 5 — ndicho kilichokuwa kikomo halisi cha documents
+ * 100 zilizochunguzwa. Thamoni huhifadhiwa kwa uoanifu wa nyuma
+ * (`shouldSweepMore(..., { maxPages })` bado inafanya kazi), lakini
+ * mipangilio ya sasa haitumi kikomo cha kurasa.
  */
-export const LEGACY_SWEEP_MAX_PAGES = 5;
+export const LEGACY_SWEEP_MAX_PAGES = Infinity;
 
 /** Idadi ya documents kwenye ukurasa wa kudumu (sawa na iliyopo). */
 export const FEED_PAGE_LIMIT = 20;
@@ -290,4 +295,147 @@ export function catalogFilter(items, opts, deps) {
   // Huduma na usafiri zinabaki kwenye lango la kuonekana — mpangilio wao
   // hautabadilishwa hapa.
   return productFilter(products, o).concat(rest);
+}
+
+/* ---------------------------------------------------------------------------
+   [FORENSIC FIX 2026-12-28] PAGINATION HELPERS
+
+   Zilikuwepo sababu tatu tofauti za "bidhaa za zamani zinapotea, mpya
+   zinaonekana — na kinyume chake" kwenye c2eff2b:
+
+   1. `onSnapshot` ya ukurasa wa kwanza ilikuwa inabadilisha `state.docs`
+      (kurasa zote zilizopakiwa) kuwa ukurasa wa kwanza wa hati 20 pekee.
+      Kila update ya realtime ilifuta kurasa 2+ kutoka UI.
+      -> `rebuildLoadedRange` hujenga upya masafa yale yale yaliyopakiwa
+         (idadi ile ile) kutoka ukurasa mpya wa kwanza, kwa cursor.
+   2. `skhFeedShowMore` ilikuwa inakaza `currentLimit` hadi idadi
+      iliyopakiwa tayari (`Math.min(cur+20, have)`), na ilitumia
+      `__normalizeFeedCollection` isiyowahi kufafanuliwa (ReferenceError
+      iliyomezwa kimya na try/catch). Scroll haikuwahi kuongeza ukurasa.
+      -> `normalizeFeedCollectionName` + `nextRenderLimit`.
+   3. Sweep ya rekodi za zamani ilikuwa na kikomo cha kurasa 5 (hati 100).
+      -> sasa ya kina; `collectAllPages` ni kipaginaji kimoja kinachotumiwa
+         na sweep, search-augment, seller profile na admin records.
+   --------------------------------------------------------------------------- */
+
+/**
+ * Jina la collection la kawaida kwa kulinganisha feed.
+ * 'transport'/'transport_profiles'/'logistics_companies' ni 'drivers'
+ * kwenye feed; 'product'->'products', 'service'->'services'.
+ * @param {*} v
+ * @returns {string}
+ */
+export function normalizeFeedCollectionName(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  if (s === 'transport' || s === 'drivers' || s === 'transport_profiles' || s === 'logistics_companies') return 'drivers';
+  if (s === 'services' || s === 'service') return 'services';
+  if (s === 'products' || s === 'product') return 'products';
+  if (s === 'all') return 'all';
+  return s || 'products';
+}
+
+/**
+ * Kikomo cha render kinachofuata kwa "onyesha zaidi"/lazy-scroll.
+ * KABLA: `Math.min(cur+20, have)` — ikiwa `have` ilikuwa idadi iliyopakiwa
+ * tayari (mf. 20) na server ina zaidi, kikomo kilibaki 20, `loadMainFeed`
+ * haikukuta `currentLimit > renderLimit`, na badala yake ilijenga upya
+ * state ya tab kutoka ukurasa wa kwanza — kurasa zilizopakiwa zilitoweka.
+ * SASA: hatua huongezeka kila mara isipokuwa wakati hakuna zaidi popote
+ * (si kwenye server wala kwenye cache).
+ * @param {number} currentLimit
+ * @param {number} haveCount idadi iliyopakiwa kwenye cache ya sasa
+ * @param {boolean} hasMore server bado ina kurasa zaidi
+ * @param {number} [step]
+ * @returns {number} kikomo kipya (au 0 ikiwa hakuna cha kuongeza)
+ */
+export function nextRenderLimit(currentLimit, haveCount, hasMore, step) {
+  const cur = Number.isFinite(Number(currentLimit)) && Number(currentLimit) > 0 ? Math.floor(Number(currentLimit)) : FEED_PAGE_LIMIT;
+  const have = Number.isFinite(Number(haveCount)) && Number(haveCount) > 0 ? Math.floor(Number(haveCount)) : 0;
+  const st = Number.isFinite(Number(step)) && Number(step) > 0 ? Math.floor(Number(step)) : FEED_PAGE_LIMIT;
+  if (!hasMore && have && cur >= have) return 0;
+  const next = cur + st;
+  if (!hasMore && have) return Math.min(next, have);
+  return next;
+}
+
+/**
+ * Soma kurasa ZOTE kwa cursor hadi ukurasa mdogo kuliko ukubwa wa ukurasa.
+ * `fetchPage(cursor, pageSize)` lazima irudishe array ya hati (au
+ * `{docs}`), kila hati ikiwa na `.id`. Huwacha duplicates (kuporoka
+ * kurasa zinazoingiliana) na huheshimu `opts.maxDocs` kama kikomo cha
+ * usalama — ukikifikia, `truncated:true` hurudishwa badala ya kuficha.
+ * @param {(cursor:object|null, pageSize:number)=>Promise<Array|{docs:Array}>} fetchPage
+ * @param {{pageSize?:number, maxDocs?:number}} [opts]
+ * @returns {Promise<{docs:Array, cursor:object|null, exhausted:boolean, truncated:boolean, pages:number}>}
+ */
+export async function collectAllPages(fetchPage, opts) {
+  const o = opts || {};
+  const pageSize = Number(o.pageSize) > 0 ? Math.floor(Number(o.pageSize)) : LEGACY_SWEEP_LIMIT;
+  const maxDocs = Number(o.maxDocs) > 0 ? Math.floor(Number(o.maxDocs)) : Infinity;
+  const seen = new Map();
+  const docs = [];
+  let cursor = null, pages = 0, exhausted = false, truncated = false;
+  while (true) {
+    const raw = await fetchPage(cursor, pageSize);
+    const page = Array.isArray(raw) ? raw : ((raw && raw.docs) || []);
+    pages++;
+    let progressed = false;
+    for (const d of page) {
+      if (!d || !d.id) continue;
+      cursor = d;
+      if (!seen.has(d.id)) { seen.set(d.id, 1); docs.push(d); progressed = true; }
+    }
+    if (docs.length >= maxDocs) { truncated = page.length >= pageSize || docs.length > maxDocs; break; }
+    if (page.length < pageSize) { exhausted = true; break; }
+    if (!progressed && !page.length) { exhausted = true; break; }
+    if (pages > 100000) break; // kinga ya dhidi ya fetcher mbovu — haiwezi kufikia kwa Firestore halisi
+  }
+  return { docs, cursor, exhausted, truncated, pages };
+}
+
+/**
+ * Jenga upya masafa yaliyopakiwa ya feed baada ya mabadiliko ya realtime
+ * ya ukurasa wa kwanza, BILA kufuta kurasa zilizopakiwa.
+ * `firstPageDocs` ni hati za snapshot mpya za ukurasa wa kwanza;
+ * `fetchPageAfter(cursorDoc, pageSize)` huleta ukurasa unaofuata.
+ * Hurejesha hati za kwanza hadi `targetCount` (au hadi collection
+ * inapoisika), bila duplicates, na `hasMore` sahihi kwa cursor ya mwisho.
+ * @param {Array} firstPageDocs
+ * @param {number} targetCount idadi iliyopakiwa kabla ya mabadiliko
+ * @param {(cursor:object, pageSize:number)=>Promise<Array|{docs:Array}>} fetchPageAfter
+ * @param {{pageSize?:number}} [opts]
+ * @returns {Promise<{docs:Array, cursor:object|null, hasMore:boolean, exhausted:boolean}>}
+ */
+export async function rebuildLoadedRange(firstPageDocs, targetCount, fetchPageAfter, opts) {
+  const o = opts || {};
+  const pageSize = Number(o.pageSize) > 0 ? Math.floor(Number(o.pageSize)) : FEED_PAGE_LIMIT;
+  const seen = new Map();
+  const docs = [];
+  (Array.isArray(firstPageDocs) ? firstPageDocs : []).forEach(d => {
+    if (d && d.id && !seen.has(d.id)) { seen.set(d.id, 1); docs.push(d); }
+  });
+  let cursor = docs.length ? docs[docs.length - 1] : null;
+  const target = Number.isFinite(Number(targetCount)) && Number(targetCount) > 0 ? Math.floor(Number(targetCount)) : docs.length;
+  let exhausted = docs.length < pageSize;
+  while (!exhausted && docs.length < target && cursor && typeof fetchPageAfter === 'function') {
+    const raw = await fetchPageAfter(cursor, pageSize);
+    const page = Array.isArray(raw) ? raw : ((raw && raw.docs) || []);
+    if (!page.length) { exhausted = true; break; }
+    let lastId = null;
+    for (const d of page) {
+      if (!d || !d.id) continue;
+      lastId = d.id;
+      cursor = d;
+      if (!seen.has(d.id)) { seen.set(d.id, 1); docs.push(d); }
+    }
+    if (page.length < pageSize) { exhausted = true; break; }
+    if (!lastId) { exhausted = true; break; }
+    if (docs.length >= target) break;
+  }
+  return {
+    docs,
+    cursor: docs.length ? docs[docs.length - 1] : null,
+    hasMore: !exhausted,
+    exhausted
+  };
 }

@@ -169,7 +169,10 @@ function legacyOracle(input) {
   ok('mpango: njia ya kudumu bado ina orderBy', p.ordered === true);
   ok('mpango: njia ya zamani Haina orderBy (ndiyo inapata za zamani)', p.legacyOrdered === false);
   ok('mpango: ukurasa wa kudumu ni 20 (sawa na lilivyokuwa)', p.limit === FEED_PAGE_LIMIT && p.limit === 20);
-  ok('mpango: kiungo cha sweep ni kisichobadilika', p.legacyLimit === LEGACY_SWEEP_LIMIT && p.legacyLimit === 20);
+  // [FORENSIC FIX 2026-12-28] Ukubwa wa ukurasa wa sweep umebadilika 20 -> 100
+  // na kikomo cha kurasa 5 kimeondolewa (Infinity): sweep ni ya kina.
+  // Hii ilikuwa sababu ya rekodi za zamani kupotea kwenye UI.
+  ok('mpango: kiungo cha sweep ni kisichobadilika', p.legacyLimit === LEGACY_SWEEP_LIMIT && p.legacyLimit === 100);
   ok('mpango: saleMode ni ya BIDHAA pekee', (() => {
     const a = feedFilterPlan({ collection: 'services', activeMarketMode: 'mnada', activeCategory: 'Zote' });
     const b = feedFilterPlan({ collection: 'drivers', activeMarketMode: 'mnada', activeCategory: 'Zote' });
@@ -239,7 +242,10 @@ function legacyOracle(input) {
   ok('wiring: state ina nafasi ya legacy', /legacy: \[\] \};/.test(bs));
   ok('wiring: paint hutumia upangaji usio na NaN',
     /typeof skh\.sortByCreatedSafe === 'function'\) \? skh\.sortByCreatedSafe\(rows\)/.test(bs));
-  ok('wiring: sweep ni ya mara moja kwa kila tab', /function legacySweep\(\) \{[\s\S]{0,3000}?\}\)\(\);/.test(bs) && /sweepNeeded\(sweepKey, skh\._legacySwept\)/.test(bs));
+  // [FORENSIC FIX 2026-12-28] Sweep inarudia matokeo kutoka kumbukumbu ya
+  // sesheni (legacyRowsByKey) wakati tayari imeshasafiriwa, badala ya
+  // kurudi bila chochote. Kila tab bado husafiriwa mara moja kwa sesheni.
+  ok('wiring: sweep ni ya mara moja kwa kila tab', /function legacySweep\(\) \{[\s\S]{0,8000}?\}\)\(\);/.test(bs) && /sweepNeeded\(sweepKey, skh\._legacySwept\)/.test(bs) && /_legacyRowsByKey/.test(bs));
   ok('wiring: sweep huchuja kuwa rekodi za zamani tu', /if \(!skh\.isLegacyRecord\(d\)\) return;/.test(bs));
   ok('wiring: sweep hutekeleza lango la kuonekana',
     /if \(typeof skh\.listingVisible === 'function' && !skh\.listingVisible\(d\)\) return;/.test(bs));
@@ -272,8 +278,12 @@ function legacyOracle(input) {
   const bsP = fs.readFileSync(path.join(ROOT, 'js/app/00-bootstrap.js'), 'utf8');
   // KABLA: sweep ilikuwa swali MOJA na limit(20) — kikomo halisi.
   // SASA: shouldSweepMore huamua kama ukurasa mwingine unahitajika.
-  ok('pagination: kikomo cha kurasa kipo na ni cha kukoma',
-    LEGACY_SWEEP_MAX_PAGES === 5, String(LEGACY_SWEEP_MAX_PAGES));
+  // [FORENSIC FIX 2026-12-28] Kikomo cha kurasa 5 kilikuwa kikomo HALISI cha
+  // hati 100 -- rekodi ya zamani iliyo nje ya hizo haikuonekana kamwe.
+  // SASA hakuna kikomo cha kurasa (Infinity): sweep inaisha tu ukurasa
+  // unapokuwa mdogo kuliko ukubwa wa ukurasa.
+  ok('pagination: kikomo cha kurasa kimeondolewa (sweep ya kina)',
+    LEGACY_SWEEP_MAX_PAGES === Infinity, String(LEGACY_SWEEP_MAX_PAGES));
 
   ok('pagination: ukurasa wa kikomo kamili -> endelea',
     shouldSweepMore(20, 0, { limit: 20, maxPages: 5 }) === true);
@@ -285,8 +295,11 @@ function legacyOracle(input) {
     shouldSweepMore(20, 4, { limit: 20, maxPages: 5 }) === false);
   ok('pagination: bado kuna nafasi kabla ya kikomo -> endelea',
     shouldSweepMore(20, 3, { limit: 20, maxPages: 5 }) === true);
-  ok('pagination: vigezo visivyotolewa hutumia vizio vya kawaida',
-    shouldSweepMore(20, 0) === true && shouldSweepMore(20, 4) === false);
+  // [FORENSIC FIX 2026-12-28] Default limit sasa ni 100 (LEGACY_SWEEP_LIMIT)
+  // na default maxPages ni Infinity -- kwa hiyo page ya 20 (ukurasa mdogo)
+  // inasimama, na ukurasa kamili wa 100 huendelea bila kikomo cha kurasa.
+  ok('pagination: vigezo visivyotolewa hutumia vizio halisi vya kawaida',
+    shouldSweepMore(20, 0) === false && shouldSweepMore(100, 99) === true);
   ok('pagination: idadi isiyo ya namba haisababishi hitilafu',
     shouldSweepMore('x', 'y', {}) === false);
   ok('pagination: kurasa zaidi ya kikomo hazisomwi',
@@ -295,8 +308,11 @@ function legacyOracle(input) {
   // U wiring: sweep lazima tumie startAfter na kurudisha.
   ok('wiring: sweep inatumia startAfter (pagination, si swali moja)',
     /skh\.startAfter\(after\)/.test(bsP));
+  // [FORENSIC FIX 2026-12-28] Kati ya `next` na recursion sasa kuna
+  // uonyeshaji wa kila ukurasa (state.legacy = rows.slice()) -- dirisha la
+  // regex limepanuliwa kutoka 600 hadi 1500.
   ok('wiring: sweep inarudisha kwa kurasa kadhaa',
-    /const next = \(\) => \{[\s\S]{0,600}?next\(\);/.test(bsP));
+    /const next = \(\) => \{[\s\S]{0,1500}?next\(\);/.test(bsP));
   ok('wiring: sweep hutumia shouldSweepMore (kikomo cha kurasa)',
     /skh\.shouldSweepMore\(n, page, \{[\s\S]{0,200}?maxPages: skh\.LEGACY_SWEEP_MAX_PAGES/.test(bsP));
   ok('wiring: sweep huzuia kurudia (dedupe kwa collection/id)',
