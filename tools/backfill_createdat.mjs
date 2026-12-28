@@ -19,10 +19,17 @@
  *     Re-running after a successful apply plans zero changes.
  *   - Patch-only writes: `update({ createdAt: <value> })` — no other field
  *     is read for writing or modified. No setDoc/overwrite anywhere.
- *   - A full plan report (old value + new value per doc) is written BEFORE
- *     any write when --report is given; it doubles as the rollback recipe
- *     (rollback = restore old createdAt, or delete the field where it was
- *     absent; see tools/audit_createdat.mjs header for the backup plan).
+ *   - REPORT-BEFORE-WRITE (hardened 2026-12-28 review): --apply REFUSES to
+ *     run without --report <path>. The full plan (per-doc old value summary
+ *     + rollback action) is written, re-read and validated BEFORE the first
+ *     write; if writing/verifying the report fails, ZERO writes happen.
+ *     Progress (per-batch commits) and any failure state are persisted back
+ *     into the same report file as the run proceeds, so a part-failed run
+ *     is resumable/auditable instead of silent. The report doubles as the
+ *     rollback recipe: `oldCreatedAtPresent` distinguishes a missing field
+ *     from an explicit null; rollback = set-field old value, or delete the
+ *     field where it was absent. `--rollback <planReport>` executes that
+ *     inverse plan under the same report-before-write discipline.
  *
  * Value source priority for a document that needs backfill:
  *   1. valid `updatedAt` on the document (same instant semantics the feed
@@ -36,16 +43,20 @@
  *              node tools/backfill_createdat.mjs --report plan.json
  *   Prod dry : node tools/backfill_createdat.mjs --allow-production-read \
  *              --project <id> --report plan.json
- *   Prod apply (OWNER APPROVAL REQUIRED, backup first):
+ *   Prod apply (OWNER APPROVAL REQUIRED, backup first; --report REQUIRED):
  *              node tools/backfill_createdat.mjs --allow-production-read \
  *              --allow-production-write --apply --project <id> \
  *              --report applied.json
+ *   Rollback (dry-run default; --apply also requires --report):
+ *              node tools/backfill_createdat.mjs --rollback applied.json \
+ *              --report rollback-plan.json [--apply ...same prod flags]
  *
  * The pure decision helpers (parseTimestampMs / isValidCreatedAt /
  * planBackfillEntry / planBackfill) are exported for
  * tools/test_backfill_createdat_plan.mjs and import nothing Firebase.
  * ============================================================================ */
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -148,6 +159,150 @@ export function applyPlansInMemory(docsById, plans) {
   return out;
 }
 
+/* ------------------------------------------------- report / rollback core
+ * Pure + injectable helpers (no Firebase imports) so the safety contract can
+ * be unit-tested without a database: see tools/test_backfill_createdat_safety.mjs.
+ */
+
+/** Serialize a pre-existing createdAt value for the report. Distinguishes
+ *  absent (present=false) from explicit null (present=true, kind='null'). */
+export function serializeOldValue(value) {
+  if (value === undefined) return { present: false };
+  if (value === null) return { present: true, kind: 'null', value: null };
+  const ms = parseTimestampMs(value);
+  if (ms != null) return { present: true, kind: 'iso', value: toIso(ms) };
+  if (value && typeof value === 'object' && (value._seconds != null || value.seconds != null)) {
+    return { present: true, kind: 'timestamp', value: { seconds: Number(value._seconds != null ? value._seconds : value.seconds), nanoseconds: Number(value._nanoseconds != null ? value._nanoseconds : (value.nanoseconds || 0)) } };
+  }
+  try { return { present: true, kind: 'raw', value: JSON.parse(JSON.stringify(value)) }; }
+  catch (e) { return { present: true, kind: 'raw', value: String(value) }; }
+}
+
+/** One report change record: forward value + exact inverse (rollback) action. */
+export function buildChangeRecord(plan, entry) {
+  const data = (entry && entry.data) || {};
+  const has = Object.prototype.hasOwnProperty.call(data, 'createdAt');
+  const ser = serializeOldValue(has ? data.createdAt : undefined);
+  return {
+    id: plan.id,
+    reason: plan.reason,
+    source: plan.source || null,
+    oldCreatedAtPresent: ser.present,
+    oldCreatedAt: ser.present ? ser.value : null,
+    oldKind: ser.present ? ser.kind : 'absent',
+    newCreatedAt: plan.newCreatedAt || null,
+    rollback: ser.present
+      ? { action: 'set-field', field: 'createdAt', kind: ser.kind, value: ser.value }
+      : { action: 'delete-field', field: 'createdAt' }
+  };
+}
+
+/** Structural validation of a plan/rollback report. Returns {ok, errors}. */
+export function validateReport(report) {
+  const errors = [];
+  if (!report || typeof report !== 'object') return { ok: false, errors: ['report is not an object'] };
+  const cols = report.collections;
+  if (!cols || typeof cols !== 'object') return { ok: false, errors: ['report.collections missing'] };
+  for (const col of Object.keys(cols)) {
+    const c = cols[col] || {};
+    if (!Array.isArray(c.changes)) { errors.push(col + ': changes[] missing'); continue; }
+    if (c.summary && Number.isFinite(Number(c.summary.set)) && Number(c.summary.set) !== c.changes.length) {
+      errors.push(col + ': summary.set (' + c.summary.set + ') != changes.length (' + c.changes.length + ')');
+    }
+    c.changes.forEach((ch, i) => {
+      if (!ch || typeof ch.id !== 'string') errors.push(col + '[' + i + ']: id missing');
+      if (!ch.rollback || (ch.rollback.action !== 'set-field' && ch.rollback.action !== 'delete-field')) errors.push(col + '[' + i + '] (' + (ch && ch.id) + '): rollback action invalid');
+      if (!ch.rollback || ch.rollback.field !== 'createdAt') errors.push(col + '[' + i + '] (' + (ch && ch.id) + '): rollback field must be createdAt');
+      if (typeof ch.oldCreatedAtPresent !== 'boolean') errors.push(col + '[' + i + '] (' + (ch && ch.id) + '): oldCreatedAtPresent must be boolean');
+    });
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+/**
+ * Write the report and VERIFY it (re-read + parse + validate) before any
+ * write is allowed to happen. `io` is injectable for tests. Throws
+ * REPORT-WRITE-FAILED / REPORT-VERIFY-FAILED — callers must not write on throw.
+ */
+export function writeReportVerified(reportPath, report, io) {
+  const impl = io || fs;
+  const body = JSON.stringify(report, null, 2);
+  try { impl.writeFileSync(reportPath, body); }
+  catch (e) { const err = new Error('REPORT-WRITE-FAILED: could not write ' + reportPath + ' — ' + (e && e.message)); err.code = 'REPORT-WRITE-FAILED'; throw err; }
+  let parsed;
+  try { parsed = JSON.parse(impl.readFileSync(reportPath, 'utf8')); }
+  catch (e) { const err = new Error('REPORT-VERIFY-FAILED: report at ' + reportPath + ' is not readable JSON — ' + (e && e.message)); err.code = 'REPORT-VERIFY-FAILED'; throw err; }
+  const v = validateReport(parsed);
+  if (!v.ok) { const err = new Error('REPORT-VERIFY-FAILED: ' + v.errors.join('; ')); err.code = 'REPORT-VERIFY-FAILED'; throw err; }
+  return { sha256: createHash('sha256').update(body, 'utf8').digest('hex'), bytes: Buffer.byteLength(body, 'utf8'), path: path.resolve(reportPath) };
+}
+
+/**
+ * Apply change records through batched update() calls only.
+ * Batch failures are RECORDED (not swallowed) and stop the run; progress and
+ * failure hooks let main() persist state into the report after every batch.
+ * `toPatch(change)` builds the update payload (forward or rollback).
+ */
+export async function applyChanges(db, colName, changes, opts) {
+  const o = opts || {};
+  const batchSize = Number(o.batchSize) > 0 ? Math.floor(Number(o.batchSize)) : 400;
+  const toPatch = o.toPatch || (ch => ({ createdAt: ch.newCreatedAt }));
+  const applied = []; const failures = []; const batches = [];
+  let batch = db.batch(); let pending = []; let batchIndex = 0;
+  const flush = async () => {
+    if (!pending.length) return true;
+    const ids = pending.map(c => c.id);
+    const idx = batchIndex;
+    try { await batch.commit(); }
+    catch (e) {
+      const error = String((e && e.message) || e);
+      failures.push({ batchIndex: idx, ids: ids.slice(), error });
+      batches.push({ index: idx, count: ids.length, ids: ids.slice(), status: 'failed', error });
+      if (o.onBatchFailed) { try { await o.onBatchFailed({ index: idx, ids: ids.slice(), error }); } catch (_) { /* original failure stands */ } }
+      return false;
+    }
+    applied.push.apply(applied, ids);
+    batches.push({ index: idx, count: ids.length, ids: ids.slice(), status: 'committed' });
+    if (o.onBatchCommitted) {
+      try { await o.onBatchCommitted({ index: idx, ids: ids.slice() }); }
+      catch (e) {
+        const error = 'progress persist failed after commit: ' + String((e && e.message) || e);
+        failures.push({ batchIndex: idx, ids: ids.slice(), error, committed: true });
+        batches[batches.length - 1] = { index: idx, count: ids.length, ids: ids.slice(), status: 'committed', progressPersistFailed: error };
+        return false;
+      }
+    }
+    batchIndex++; pending = []; batch = db.batch();
+    return true;
+  };
+  for (const ch of changes || []) {
+    batch.update(db.collection(colName).doc(ch.id), toPatch(ch));
+    pending.push(ch);
+    if (pending.length >= batchSize) { const ok = await flush(); if (!ok) break; }
+  }
+  if (!failures.length) await flush();
+  return { appliedCount: applied.length, applied, failures, batches };
+}
+
+/**
+ * Report-before-write orchestration: write+verify the report FIRST
+ * (throws before applyFn is ever called), then run applyFn with a persist()
+ * callback that rewrites+verifies the report after every batch, and persist
+ * once more at the end (including on apply errors).
+ */
+export async function executeWithReport(reportPath, report, applyFn, io) {
+  const write = () => writeReportVerified(reportPath, report, io);
+  const first = write();
+  let result;
+  try { result = await applyFn(write); }
+  catch (e) {
+    try { report.applyError = String((e && e.message) || e); write(); } catch (_) {}
+    throw e;
+  }
+  const final = write();
+  return { result, first, final };
+}
+
 /* ------------------------------------------------------------------ main */
 async function main() {
   const argv = process.argv.slice(2);
@@ -156,7 +311,25 @@ async function main() {
   const APPLY = argv.includes('--apply');
   const collections = (val('--collections') || DEFAULT_COLLECTIONS.join(',')).split(',').map(s => s.trim()).filter(Boolean);
   const reportPath = val('--report');
+  const rollbackPath = val('--rollback');
+  const ROLLBACK = !!rollbackPath;
   const limitPer = Number(val('--limit')) > 0 ? Math.floor(Number(val('--limit'))) : Infinity;
+
+  /* [REVIEW 2026-12-28] Report-before-write is a hard precondition, checked
+     FIRST (before anything Firebase-related) so the refusal is unambiguous:
+     --apply without --report never reaches planning, let alone writes. */
+  if (APPLY && !reportPath) { console.error('BLOCKED: --apply requires --report <path> — the plan/rollback report is written and verified BEFORE any write.'); process.exit(2); }
+
+  let rollbackSource = null;
+  if (ROLLBACK) {
+    let raw;
+    try { raw = fs.readFileSync(rollbackPath, 'utf8'); }
+    catch (e) { console.error('BLOCKED: cannot read --rollback report ' + rollbackPath + ' — ' + (e && e.message)); process.exit(2); }
+    try { rollbackSource = JSON.parse(raw); }
+    catch (e) { console.error('BLOCKED: --rollback report is not valid JSON — ' + (e && e.message)); process.exit(2); }
+    const v = validateReport(rollbackSource);
+    if (!v.ok) { console.error('BLOCKED: --rollback report failed validation: ' + v.errors.join('; ')); process.exit(2); }
+  }
 
   if (!EMU) {
     if (!argv.includes('--allow-production-read')) { console.error('BLOCKED: emulator, or --allow-production-read --project <id>.'); process.exit(2); }
@@ -190,54 +363,103 @@ async function main() {
   admin.initializeApp({ projectId: val('--project') || process.env.GCLOUD_PROJECT || 'demo-sokohai' });
   const db = admin.firestore();
   const nowMs = Date.now();
-  const report = { generatedAt: new Date(nowMs).toISOString(), mode: APPLY ? 'apply' : 'dry-run', project: val('--project') || process.env.GCLOUD_PROJECT || 'demo-sokohai', emulator: EMU, collections: {} };
+  const report = {
+    generatedAt: new Date(nowMs).toISOString(),
+    mode: ROLLBACK ? (APPLY ? 'rollback-apply' : 'rollback-dry-run') : (APPLY ? 'apply' : 'dry-run'),
+    project: val('--project') || process.env.GCLOUD_PROJECT || 'demo-sokohai',
+    emulator: EMU,
+    collections: {}
+  };
+  if (ROLLBACK) report.rollbackSource = path.resolve(rollbackPath);
 
-  for (const col of collections) {
-    const snap = await db.collection(col).get();
-    const entries = [];
-    snap.forEach(d => {
-      const data = d.data() || {};
-      const ct = d.createTime && typeof d.createTime.toMillis === 'function' ? d.createTime.toMillis() : null;
-      entries.push({ id: d.id, data, createTimeMs: ct, _oldCreatedAt: (data.createdAt === undefined ? null : data.createdAt) });
-    });
-    const limited = entries.slice(0, limitPer);
-    const { plans, summary } = planBackfill(limited, nowMs);
-    const byId = new Map(limited.map(e => [e.id, e]));
-    report.collections[col] = {
-      summary,
-      changes: plans.filter(p => p.action === 'set').map(p => ({
-        id: p.id, reason: p.reason, source: p.source,
-        oldCreatedAt: byId.get(p.id) ? byId.get(p.id)._oldCreatedAt : null,
-        newCreatedAt: p.newCreatedAt
-      }))
-    };
-    console.log(`[${col}] total=${summary.total} to-set=${summary.set} already-valid=${summary.skipValid} unfixable=${summary.skipUnfixable}`);
-
-    if (APPLY) {
-      let batch = db.batch();
-      let n = 0, done = 0;
-      const flushPlan = async () => {
-        if (!n) return;
-        await batch.commit();
-        done += n; n = 0; batch = db.batch();
-        console.log(`[${col}] committed ${done} patches…`);
+  /* ---- Phase 1: plan everything BEFORE any write ---------------------- */
+  if (ROLLBACK) {
+    for (const col of Object.keys(rollbackSource.collections)) {
+      const src = rollbackSource.collections[col] || {};
+      const changes = (src.changes || []).map(ch => ({
+        id: ch.id, reason: 'rollback',
+        oldCreatedAtPresent: ch.oldCreatedAtPresent,
+        oldCreatedAt: ch.oldCreatedAt != null ? ch.oldCreatedAt : null,
+        newCreatedAt: null,
+        rollback: ch.rollback
+      }));
+      report.collections[col] = {
+        summary: { total: (src.summary && src.summary.total) || changes.length, set: changes.length },
+        changes,
+        applyState: { status: APPLY ? 'planned' : 'dry-run' }
       };
-      for (const p of plans) {
-        if (p.action !== 'set') continue;
-        batch.update(db.collection(col).doc(p.id), { createdAt: p.newCreatedAt });
-        n++;
-        if (n >= 400) await flushPlan();
-      }
-      await flushPlan();
-      console.log(`[${col}] APPLIED ${done} createdAt patches (patch-only updates).`);
+      console.log(`[${col}] rollback changes=${changes.length}`);
+    }
+  } else {
+    for (const col of collections) {
+      const snap = await db.collection(col).get();
+      const entries = [];
+      snap.forEach(d => {
+        const data = d.data() || {};
+        const ct = d.createTime && typeof d.createTime.toMillis === 'function' ? d.createTime.toMillis() : null;
+        entries.push({ id: d.id, data, createTimeMs: ct });
+      });
+      const limited = entries.slice(0, limitPer);
+      const { plans, summary } = planBackfill(limited, nowMs);
+      const byId = new Map(limited.map(e => [e.id, e]));
+      const changes = plans.filter(pl => pl.action === 'set').map(pl => buildChangeRecord(pl, byId.get(pl.id)));
+      report.collections[col] = { summary, changes, applyState: { status: APPLY ? 'planned' : 'dry-run' } };
+      console.log(`[${col}] total=${summary.total} to-set=${summary.set} already-valid=${summary.skipValid} unfixable=${summary.skipUnfixable}`);
     }
   }
 
-  if (reportPath) {
-    fs.writeFileSync(reportPath, JSON.stringify(report, null, 2));
-    console.log('Report written: ' + path.resolve(reportPath));
+  const toPatchForward = ch => ({ createdAt: ch.newCreatedAt });
+  const deserializeOld = (rb) => {
+    if (rb && rb.kind === 'timestamp' && rb.value && typeof rb.value === 'object' && F.Timestamp) {
+      return F.Timestamp.fromMillis(Number(rb.value.seconds) * 1000 + Math.floor(Number(rb.value.nanoseconds || 0) / 1e6));
+    }
+    return rb && rb.value !== undefined ? rb.value : null;
+  };
+  const toPatchRollback = ch => (ch.rollback.action === 'delete-field'
+    ? { createdAt: F.FieldValue.delete() }
+    : { createdAt: deserializeOld(ch.rollback) });
+
+  /* ---- Phase 2: report-before-write, then apply with persisted progress */
+  if (APPLY) {
+    const exec = await executeWithReport(reportPath, report, async (persist) => {
+      const totals = { applied: 0, failures: [] };
+      for (const col of Object.keys(report.collections)) {
+        const colReport = report.collections[col];
+        const st = colReport.applyState || (colReport.applyState = {});
+        st.batches = []; st.failures = [];
+        const res = await applyChanges(db, col, colReport.changes, {
+          toPatch: ROLLBACK ? toPatchRollback : toPatchForward,
+          onBatchCommitted: async (b) => {
+            st.batches.push({ index: b.index, count: b.ids.length, status: 'committed' });
+            st.appliedCount = (st.appliedCount || 0) + b.ids.length;
+            st.status = 'applying';
+            await persist();
+            console.log(`[${col}] committed batch ${b.index} (${b.ids.length} ids) — progress persisted to report`);
+          },
+          onBatchFailed: async (f) => {
+            st.failures.push({ batchIndex: f.index, ids: f.ids, error: f.error });
+            st.status = 'failed';
+            await persist();
+          }
+        });
+        st.batches = res.batches.map(b => Object.assign({ index: b.index, count: b.count, status: b.status }, b.error ? { error: b.error } : {}));
+        st.failures = res.failures.map(f => Object.assign({ batchIndex: f.batchIndex, ids: f.ids, error: f.error }, f.committed ? { committed: true } : {}));
+        st.appliedCount = res.appliedCount;
+        st.status = res.failures.length ? 'failed' : 'complete';
+        await persist();
+        console.log(`[${col}] ${ROLLBACK ? 'rollback' : 'APPLIED'} applied=${res.appliedCount} failures=${res.failures.length}`);
+        if (res.failures.length) { totals.failures.push(...res.failures.map(f => Object.assign({ col }, f))); break; }
+        totals.applied += res.appliedCount;
+      }
+      return totals;
+    });
+    console.log('Report written+verified BEFORE writes; final sha256: ' + exec.final.sha256 + ' (' + exec.final.bytes + ' bytes)');
+    if (exec.result.failures.length) { console.error('BACKFILL ' + (ROLLBACK ? 'ROLLBACK' : 'APPLY') + ' FAILED PARTWAY — state persisted in report (applyState/failures) for resume/rollback.'); process.exit(1); }
+  } else if (reportPath) {
+    const v = writeReportVerified(reportPath, report);
+    console.log('Report written+verified sha256: ' + v.sha256 + ' (' + v.bytes + ' bytes)');
   }
-  console.log(APPLY ? 'BACKFILL APPLIED.' : 'DRY-RUN complete — nothing was written.');
+  console.log(ROLLBACK ? (APPLY ? 'ROLLBACK APPLIED.' : 'ROLLBACK DRY-RUN complete — nothing was written.') : (APPLY ? 'BACKFILL APPLIED.' : 'DRY-RUN complete — nothing was written.'));
 }
 
 const isMain = (() => {

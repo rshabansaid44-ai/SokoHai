@@ -680,19 +680,35 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
     /* [FORENSIC FIX 2026-12-28] Discover ilikuwa na kikomo cha kwanza
        (products 30 / services 50 / drivers 50 / profiles 50) — bidhaa ya
        31+ haikuwahi kuonekana kwenye Discover, na mwanga wa cache <20
-       ulibadilisha ukubwa wa sampuli. SASA: pale ambapoDiscover inahitaji
-       server data (swali au cache nyembamba), inasoma kurasa zote kwa
-       cursor hadi inapoisika. Cache ni ya kwanza kwa kasi, si chanzo cha
-       ukweli. */
+       ulibadilisha ukubwa wa sampuli. SASA: pale ambapo Discover inahitaji
+       server data (swali au cache nyembamba), inasoma kurasa kwa cursor.
+       Cache ni ya kwanza kwa kasi, si chanzo cha ukweli.
+       [COST CAP WAZI 2026-12-28 — mapitio ya handoff] Bajeti ni wazi na
+       ina mipaka: kila wito unasoma hadi DISCOVER_FETCH_MAX_PAGES kurasa
+       (50 x pageSize 100 = hadi hati 5,000 kwa swali). Ordered sweep
+       (createdAt, hutumia index) na legacy sweep (bila orderBy, scan ya
+       unordered) ni wito tofauti — kila mmoja una bajeti yake ya wazi.
+       Gharama mbaya zaidi ya kinadharia kwa upakiaji mmoja wa Discover:
+       wito 6 x 5,000 = hati 30,000; uzalishaji halisi ni mdogo sana
+       (bidhaa 92 / huduma 4 / madereva 9). Ikiwa bajeti inaisha kabla
+       server haijaisha, truncated=true hurudishwa na kuandikwa kwenye
+       sourceErrors — hakuna madai ya "exhaustive" wakati cap imefikiwa.
+       Kurekebisha cap ni uamuzi wa bidhaa (gharama ya reads), si
+       marekebisho ya kimya. Kurasa za feed kuu (Bidhaa/Huduma/Usafiri)
+       hutumia feed-query-core yenye LEGACY_SWEEP_MAX_PAGES=Infinity na
+       truncated ya wazi — hiyo ni njia tofauti, isiyo na cap chaguomsingi. */
+    var DISCOVER_FETCH_MAX_PAGES = 50;
     async function discoverFetchMore(col, baseClauses, pageSize) {
+      var page = pageSize || 100;
       var collected = [];
       var seen = {};
       var cursor = null;
       var pages = 0;
-      while (pages < 50) {
+      var exhausted = false;
+      while (pages < DISCOVER_FETCH_MAX_PAGES) {
         var clauses = (baseClauses || []).slice();
         if (cursor) clauses.push(skh.startAfter(cursor));
-        clauses.push(skh.limit(pageSize || 100));
+        clauses.push(skh.limit(page));
         var snap = await skh.getDocs(skh.query.apply(null, [skh.collection(skh.db, col)].concat(clauses)));
         var docs = (snap && snap.docs) || [];
         docs.forEach(function (d) {
@@ -700,9 +716,10 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
           cursor = d;
         });
         pages++;
-        if (!(snap && snap.size >= (pageSize || 100))) break;
+        if (docs.length < page) { exhausted = true; break; }
       }
-      return collected;
+      var truncated = !exhausted;
+      return { docs: collected, truncated: truncated, hasMore: truncated, pages: pages, exhausted: exhausted };
     }
 
     // Fetch from Firestore + cache
@@ -716,12 +733,13 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
         // If query and cached not enough, fetch from Firestore
         if (q || products.length < 20) {
           try {
-            // [FIX §11/§53] Bounded to 30 results — was limit(100) which violates cost spec
+            // [COST] Bajeti ya wito iko wazi kwenye discoverFetchMore (DISCOVER_FETCH_MAX_PAGES=50 kurasa) — truncated huandikwa kwenye sourceErrors.
             var productClauses = state.category
               ? [skh.where('category', '==', state.category), skh.orderBy('createdAt', 'desc')]
               : [skh.orderBy('createdAt', 'desc')];
             var fetchedProducts = await discoverFetchMore('products', productClauses, 100);
-            fetchedProducts.forEach(function (d) {
+            if (fetchedProducts.truncated) sourceErrors.push({source:'products',code:'truncated-cap'});
+            fetchedProducts.docs.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'products' }, d.data());
               if (!products.find(function (p) { return p.id === data.id; })) products.push(data);
             });
@@ -732,8 +750,9 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
            huwavuta wenyewe kwa sweep ya kina bila orderBy. */
         if (q || products.length < 20) {
           try {
-            var legacyProductDocs = await discoverFetchMore('products', state.category ? [skh.where('category', '==', state.category)] : [], 100);
-            legacyProductDocs.forEach(function (d) {
+            var legacyProductFetch = await discoverFetchMore('products', state.category ? [skh.where('category', '==', state.category)] : [], 100);
+            if (legacyProductFetch.truncated) console.warn('[discover] legacy products truncated at explicit cap');
+            legacyProductFetch.docs.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'products' }, d.data());
               if (data.createdAt) return; // moderns already came via ordered query/cache
               if (!products.find(function (p) { return p.id === data.id; })) products.push(data);
@@ -780,7 +799,8 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
               ? [skh.where('category', '==', state.category), skh.orderBy('createdAt', 'desc')]
               : [skh.orderBy('createdAt', 'desc')];
             var fetchedServices = await discoverFetchMore('services', serviceClauses, 100);
-            fetchedServices.forEach(function (d) {
+            if (fetchedServices.truncated) sourceErrors.push({source:'services',code:'truncated-cap'});
+            fetchedServices.docs.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'services' }, d.data());
               if (!services.find(function (s) { return s.id === data.id; })) services.push(data);
             });
@@ -788,8 +808,9 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
         }
         if (q || services.length < 10) {
           try {
-            var legacyServiceDocs = await discoverFetchMore('services', state.category ? [skh.where('category', '==', state.category)] : [], 100);
-            legacyServiceDocs.forEach(function (d) {
+            var legacyServiceFetch = await discoverFetchMore('services', state.category ? [skh.where('category', '==', state.category)] : [], 100);
+            if (legacyServiceFetch.truncated) console.warn('[discover] legacy services truncated at explicit cap');
+            legacyServiceFetch.docs.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'services' }, d.data());
               if (data.createdAt) return;
               if (!services.find(function (s2) { return s2.id === data.id; })) services.push(data);
@@ -818,7 +839,8 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
         if (q || drivers.length < 10) {
           try {
             var fetchedDrivers = await discoverFetchMore('drivers', [skh.orderBy('createdAt', 'desc')], 100);
-            fetchedDrivers.forEach(function (d) {
+            if (fetchedDrivers.truncated) sourceErrors.push({source:'transport',code:'truncated-cap'});
+            fetchedDrivers.docs.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'drivers' }, d.data());
               if (!drivers.find(function (x) { return x.id === data.id; })) drivers.push(data);
             });
@@ -845,7 +867,8 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
     if (needUsers) {
       try {
         var fetchedProfiles = await discoverFetchMore('publicProfiles', [skh.where('discoverable', '==', true)], 100);
-        fetchedProfiles.forEach(function (d) {
+        if (fetchedProfiles.truncated) sourceErrors.push({source:'publicProfiles',code:'truncated-cap'});
+        fetchedProfiles.docs.forEach(function (d) {
           var raw = d.data() || {}; raw.uid = raw.uid || d.id;
           var u = publicProfileProjection(raw);
           if (u) sharedUsers.push(u);
