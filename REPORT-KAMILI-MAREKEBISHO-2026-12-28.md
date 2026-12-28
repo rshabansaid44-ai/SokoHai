@@ -1,0 +1,173 @@
+# RIPOTI KAMILI YA MAREKEBISHO — SokoHai
+**Tarehe:** 2026-12-28 · **Repo:** github.com/rshabansaid44-ai/SokoHai · **Msingi (GitHub sasa hivi):** `c2eff2b` · **HEAD ya ndani:** komiti ya ripoti hii (komiti 20 jumla tangu `c2eff2b`, tazama Kiambatisho A)
+
+> Ripoti hii inaunganisha matokeo yote: uchunguzi wa forensic wa awali (`FORENSIC-DELIVERY-2026-12-28.md`), marekebisho ya tab/muingiliano/lazy-load (`TAB-SECTION-FIX-2026-12-28.md`, Addendum 1–4), na awamu za mwisho za loading state. Hali ya sasa ni: **marekebisho yote yapo kwenye komiti za ndani (local) na yamekaguliwa kwenye browser + test suites — bado hayajatumwa GitHub wala kupelekwa production.** Hatua ya mwisho ya mmiliki ni push + deploy (maagizo: `MAAGIZO-YA-GITHUB-PUSH.md` kwenye kifurushi cha push).
+
+---
+
+## 1) Muhtasari — tabletop
+
+| # | Tatizo | Sababu | Marekebisho makuu | Hali |
+|---|---|---|---|---|
+| 1 | Bidhaa zilionekana Home lakini zimekosekana kwenye tabs / Recycle Bin | Mipaka ya mara moja (one-shot limits) + realtime ikibadilisha ukurasa uliokuwa umepakiwa + hati za zamani zisizo na `createdAt` zikiondolewa na `orderBy` | Pagination yenye cursor hadi mwisho usio na kikomo + kulinda ukurasa uliopakiwa (loaded-range rebuild) + sweep ya hati za zamani | ✅ Imefanywa, imekaguliwa |
+| 2 | Tabs Bidhaa/Huduma/Usafiri tupu au zisizo sahihi | Listener wa tab yenye `includeMetadataChanges:true` + ordered query haikuwahi kuripoti; majina ya section hayalingani na data halisi; index ya drivers haikupelekwa production | `getDocs` seed wa kwanza + vichujio vya client-side vya section/kategoria; chip ya Parcel | ✅ |
+| 3 | Muingiliano wa maudhui kati ya tabs | Rails za marketplace (slider1–4) nje ya `#mainFeed` hazikufutwa kubadili tab; signals zilichora upya items za tab ya awali | Kufuta rails + `_visibleFeedItems` kwenye kila mabadiliko + stale-guard | ✅ |
+| 4 | Lazy-load haikufanya kazi kama maelekezo | Prefetch ya 1800px ilipakia page ya 2 mara moja (40 badala ya 20); spinner ilifutwa baada ya 420ms bila kujali fetch; scroll ya haraka iliacha nafasi tupu | Posts **20 za juu kwanza** (margin 900px), mzunguko wa kuendelea mtumiaji anapovuta; **loading splash** (spinner 44px + halo + maandishi) mwisho wa grid + pill ya viewport mara moja | ✅ |
+| 5 | Loading state haionekani kwenye local server | Server ya ndani haikuwa na cache headers — browser ilibakiza JS ya zamani | `Cache-Control: no-store` n.k. kwenye `serve-dist.mjs` + pill ya mara moja (forcePill) | ✅ |
+| 6 | Hitilafu zilizokuwa zimefichwa | `skhFeedShowMore` iliita `__normalizeFeedCollection` isiyokuwepo (ReferenceError iliyomeza kimya); maandishi ya sentinel yenye mojibake | Kurekebisha wito + `\u2026` | ✅ |
+
+---
+
+## 2) Uchunguzi wa awali (forensic) — matokeo
+
+Uchunguzi wa production ulifanywa **soma-tu (read-only)** kupitia Firestore REST. Hakuna data yoyote iliyobadilishwa na wakala.
+
+- **Idadi ya bidhaa:** 139 jumla = zilizofichwa kwa makusudi 47 (archived 41, draft 5, active 1) + zinazostahili kuonekana zenye `createdAt` 54 + zinazostahili **bila** `createdAt` **38** → zinazostahili kuonekana zote: **92**.
+- **Huduma (services):** 4/4 zote zenye `createdAt`. **Usafiri (drivers):** 9/9.
+- Hati 38 za zamani zisizo na `createdAt` zilikuwa zikitengwa na maswali yote ya `orderBy(createdAt)` — ndiyo "bidhaa zilizokosekana" nyingi. Backfill ya `createdAt` iliandaliwa kama script **dry-run** (`tools/backfill_createdat.mjs`) lakini **haijaendeshwa kwenye production** (inahitaji idhini ya mmiliki + backup).
+- Picha za bidhaa 92/92 zimekaguliwa: zinajibu HTTP 206 — tatizo halikuwa URLs wala Cloudinary.
+- Bidhaa 5 za karibu zilizozuiliwa: zote `free_market` + `stock=0`, bila muhuri wa mfumo — zinaendana na mtiririko wa Recycle Bin wa mikono (`rbPurge` ndiye pekee anayeandika `permanentlyDeleted:true`). **Hakuna mwandishi wa auto-archive aliyepatikana** — hakuna bidhaa zinazofutwa kiotomatiki.
+- Indexes za production (imekaguliwa moja kwa moja): **ziko** — products `saleMode+createdAt`, `category+createdAt`; services `category+createdAt`. **Haipo** — drivers `supportedServices+createdAt`: swali la server `array-contains + orderBy` linarudisha `failed-precondition` live. Kodi sasa **haitegemei** index hiyo (section zote za drivers huchujwa upande wa mteja).
+
+---
+
+## 3) Sababu za mzizi (root causes)
+
+1. **Mipaka ya mara moja:** feed ilisoma ukurasa mmoja (60/80) na cache ilikuwa na kikomo cha 120 — bidhaa za awali zilisukumwa nje.
+2. **Realtime replacement:** listener mpya ulibadilisha ukurasa wote, ukifuta ukurasa wa pili uliokuwa umepakiwa na mtumiaji.
+3. **Hati za zamani bila `createdAt`:** zilitengwa kimya na `orderBy(createdAt)`; sweep ya awali ilikuwa na kikomo kidogo na haikuhifadhiwa kwenye sesheni.
+4. **Bug ya tab listener:** listener yenye oda + `includeMetadataChanges:true` ilijiandikisha lakini haikuwahi kuripoti chochote (imeithibitishwa kwenye emulator: plain listener na `getDocs` vinafanya kazi).
+5. **Majina ya section/kategoria hayalingani:** chip ilituma `Product` badala ya `Parcel` iliyoko kwenye data; kategoria tupu ilitakiwa kuendana na `CAT-44`; Usafiri ulipewa `array-contains` ya server bila index kupelekwa.
+6. **Muingiliano:** rails za marketplace ziko nje ya grid kuu — kubadili tab hakuzifuta, na `loadMarketSearchSignals().then(...)` kulichora upya `_visibleFeedItems` za tab ya awali.
+7. **`skhFeedShowMore` ilikuwa imevunjika:** ReferenceError iliyomeza kimya na try/catch — "onyesha zaidi"/scroll haikuwahi kuongeza ukurasa kwenye Home ya kawaida.
+8. **Lazy-load/loading:** margin 1800px = page ya pili inapakiwa mara moja (40 badala ya 20); `is-loading` iliondolewa baada ya 420ms bila kujali fetch; kuruka haraka chini kuliacha sentinel chini ya fold — mtumiaji anaona nafasi tupu na kudhani hakuna bidhaa zaidi.
+9. **Local server:** `serve-dist.mjs` ilihudumia faili bila cache headers — browser ilibakiza JS ya zamani, marekebisho mapya hayakuonekana.
+
+---
+
+## 4) Marekebisho yote yaliyofanywa (kwa awamu)
+
+### Awamu 1 — Msingi wa forensic (`d5cb693`, sync `9c6e594`, zana `ccbcf6c`)
+- `shared/feed-query-core.mjs`: pagination yenye cursor **hadi mwisho** (sweep page 100, kurasa zisizo na kikomo), `rebuildLoadedRange` kwa realtime ili ukurasa uliopakiwa usipotee.
+- Nyuso zote (Home, seller products/contacts, discover, chat discovery, home layout, route dispatch, group soko, admin portal): counts za jumla (admin) + mipaka iliyoinuliwa; cache ya legacy ya sesheni.
+- `tools/backfill_createdat.mjs` + `tools/audit_createdat.mjs`: dry-run default, patch-only, idempotent — **haijaendeshwa production**.
+- Kurekebisha `skhFeedShowMore` (kuondoa ReferenceError, `nextRenderLimit` kutoka core).
+
+### Awamu 2 — Tab/section alignment (`585ebc5`, sync `f5ce978`)
+- `feedFilterPlan` inarudisha `clientSection`/`clientCategory`: vichujio vyote vya section hufanywa client-side (hakuna `array-contains` ya server kwa drivers — index haipo).
+- `DELIVERY_SECTION_GROUPS` + `deliverySectionGroup`/`itemMatchesDeliverySection`; chip ya Usafiri inatuma `Parcel`; cargo inakubali `parcel/parcels`.
+- Kategoria tupu → `CAT-44` pekee; mappings za legacy kwa maadili yote 38 yaliyopatikana kwenye data (orphans 86→0), projections zikazalishwa upya (`--check` PASS ×3).
+- `00-bootstrap.js`: `applySnapshot` iliyoinuliwa, `getDocs` first-page seed (gen-guarded) pamoja na listener wa realtime, `paint()` ya hali ya kweli.
+
+### Awamu 3 — Kuondoa muingiliano (`40b159a`, sync `aa36f49`)
+- `skh.clearMarketplaceSections()` inafuta na kuficha slider1–4 kwenye kila switch; `_clearStaleTabRails()` (`08-app-state.js` + `01-market.js`) inafuta `_visibleFeedItems` na rails **kabla** ya kupakia tab mpya; stale-guard kwenye signals callback dhidi ya `currentFeedCollection`.
+
+### Awamu 4 — Lazy-load ya kwanza (`3c5749a`, sync `0bccb57`)
+- Ukurasa wa **20**; margin kubwa ya awali (1800px) kwa buffer; `checkLoading` huhifadhi `is-loading` hadi fetch ya tab iishe (poll ~15s); **pill ya viewport** "Inapakia bidhaa zaidi…" wakati wa fetch; sentinel huchorwa na `is-loading` wakati fetch inaendelea.
+
+### Awamu 5 — Pill ya mara moja + local server (`27befd0`, sync `d3c91f4`)
+- `markLoading(on, forcePill)`: pill inaonekana **mara moja** kwenye trigger ya tab (kabla fetches za haraka hazijaisha).
+- `serve-dist.mjs`: `Cache-Control: no-store, no-cache, must-revalidate` + `Pragma: no-cache` + `Expires: 0` — server ya kupima iliyokuwa ikitumika ilisimamishwa na kuanzishwa upya.
+
+### Awamu 6 — 20 za juu + loading splash (`8ad6e99`, sync `5e5dc4a`)
+- Margin **1800px → 900px**: posts 20 za juu kwanza; lazy-load inaendelea mtumiaji anapovuta (observer hufyatuka upya baada ya kila paint, mzunguko hadi posts zote — "balance ya idadi").
+- **Loading splash** (`css/56-lazy-feed.css`): sentinel inapopakia inaonyesha block 118px — spinner kubwa **44px** inayozunguka yenye halo (`skhLazyHalo`) + maandishi kijani; spinner ya pill pia inazunguka.
+- Encoding: `zaidiâ€¦` → `\u2026` kwenye sentinel (`00-bootstrap.js`).
+
+### Android
+Kila awamu ya web imeambatanishwa na **sync ya assets za WebView** (`tools/sync_android_web_assets.mjs`, backup ya awali inahifadhiwa) na verifier **12/12**. APK kamili haijajengwa (sandbox haina Android SDK) — inajengwa kwenye mashine ya mmiliki na `tools/release_android.mjs`.
+
+---
+
+## 5) Uthibitisho
+
+### 5.1 Browser audits (Playwright, dist ya ndani :8080, viewport 420×900, 0 console errors)
+
+| Ukaguzi | Matokeo |
+|---|---|
+| Bidhaa inapofunguka | **20 za juu** (kadi 20/20, docs=20, hasMore=true) — si 40 tena |
+| Bidhaa scroll hadi mwisho | **92/92** kadi za kipekee (docs 101), hasMore=false, sentinel imeondolewa mwisho |
+| Huduma scroll hadi mwisho | **4/4**, hasMore=false |
+| Usafiri scroll hadi mwisho | **9/9**, hasMore=false |
+| Loading wakati wa kuruka chini haraka (mtandao uliopunguzwa) | sentinelLoading=true, spinner **44px** kwenye viewport, block 123px, pill=flex — screenshot `shot8_loading_splash.png` |
+| Muingiliano (kabla → baada) | +0.4s baada ya kubadili tab: slider1 iliyokuwa na bidhaa 8 → **tupu + imefichwa** |
+| Sehemu za Usafiri | Parcel 5 · Passenger 3 · Cargo 2 · Emergency 0 (na empty-state) |
+| Chips/katua | Mnada → bidhaa 1 ya mnada (DB: eligible auction=1, ni sahihi); CAT-12 strip → 3; Huduma physical 2 / online 1; CAT-09 jumla 28; CAT-44 = 17 |
+
+Faili za ushahidi: `forensic-2026-12-28/tab_audit9/11/12/12b` (+ outputs), screenshots `shot3_*`, `shot6_pill_fastbottom.png`, `shot7_pill_immediate.png`, `shot8_initial20.png`, `shot8_loading_splash.png`.
+
+### 5.2 Test suites (matokeo ya mwisho)
+
+| Suite | Matokeo |
+|---|---|
+| `test_tab_section_alignment` | **59/59 PASS** (pamoja na wiring ya muingiliano, lazy 20, splash, pill) |
+| `test_forensic_feed_persistence` | **65/65 PASS** |
+| `test_legacy_feed_visibility` | **94/94 PASS** |
+| `test_legacy_audit` (read-only) | **67/67 PASS** |
+| `test_legacy_taxonomy_mapping` | **PASS** (checks zote) |
+| `test_filter_pipeline` | **67/67 PASS** |
+| `test_listing_visibility` | **105/105 PASS** |
+| `test_home_ads_product_cards_contract` | **45/45 PASS** |
+| `test_stock_truth` *(stock-truth suite)* | **79/79 PASS** |
+| `test_firebase_env` *(firebase-env suite)* | **34/34 PASS** |
+| Backfill plan suite | **35/35 PASS** |
+| Android assets verifier | **12/12 PASS** |
+
+**Failures za awali (si za marekebisho haya — zimethibitishwa kwenye `c2eff2b` safi):** `test_card_discovery` 56p/11f; `test_chat_home_identity_contract` 29p/1f. Ziko nje ya upeo wa tatizo hili.
+
+### 5.3 Simulation ya kifurushi
+Bundle ya kuhamisha (`sokohai-forensic.bundle`, incremental `^c2eff2b main`) imezalishwa upya kwenye HEAD ya mwisho na kujaribiwa: clone safi kwenye `c2eff2b` + `git pull <bundle> main` → inafika **hasa** HEAD ya ndani (hash + SHA-256 kwenye `MAAGIZO-YA-GITHUB-PUSH.md`). `fix.patch` (diff `c2eff2b..HEAD`) ipo kama njia mbadala.
+
+---
+
+## 6) Hali ya production — bado haijabadilika (kwa makusudi)
+
+- **GitHub `main` bado ni `c2eff2b`** — push haujatokea (sandbox haina credentials za GitHub; haijawahi kudaiwa kufaulu).
+- **Site ya live bado ina build ya zamani** hadi mmiliki a-push na a-deploy.
+- **Hakuna production writes:** census ilikuwa read-only. Backfill ya `createdAt` (hati 38) **haijaendeshwa** — inahitaji idhini ya mmiliki + backup kwanza; kodi ya sasa inafanya kazi bila hiyo (sweep ya legacy), backfill ingepunguza tu hitaji la sweep.
+- **Hakuna rules/indexes zilizobadilishwa.** Index ya drivers `supportedServices+createdAt` bado haijapelekwa production — **haihitajiki** kwa kodi ya sasa; kupeleka ni hiari (ingefungua chaguo la kichujio cha server siku zijazo).
+- Hakuna secrets/keys kwenye kodi, ripoti, au komiti.
+
+---
+
+## 7) Kilichobaki — hatua za mmiliki
+
+1. **GitHub push kama ilivyo kwenye `MAAGIZO-YA-GITHUB-PUSH.md`** (pull bundle → hakiki HEAD → `git push newgithub main`).
+2. **`firebase deploy --only hosting`** baada ya push kufaulu; kisha hard-refresh (Ctrl+Shift+R) mara moja kwenye site ya live na ujaribu: Bidhaa 20 za juu → vuta chini → loading splash → bidhaa 92.
+3. **Hiari — backfill:** endesha `tools/backfill_createdat.mjs` (dry-run kwanza, kisha `--apply` baada ya backup) — itapunguza muda wa mwanzo. Si lazima kwa uendeshaji.
+4. **Hiari — APK:** jenga kwenye mashine yenye Android SDK (`tools/release_android.mjs`); assets zilizosawazishwa tayari ziko kwenye komiti.
+5. **Pre-existing failures** (`test_card_discovery` 11, `test_chat_home_identity_contract` 1) — kazi tofauti, nje ya upeo huu.
+6. **Group money tables** zenye mipaka ya mara moja (ledger kubwa) — uamuzi wa bidhaa unahitajika; bidhaa za group zimesharekebishwa.
+
+---
+
+## Kiambatisho A — Komiti (c2eff2b..HEAD, mpya zaidi kwanza)
+
+```
+8ad6e99 fix(lazy): post 20 za juu kwanza (margin 900px), loading splash mwisho wa grid, fix encoding ya sentinel
+5e5dc4a chore(android): sync web assets (20-on-top lazy + loading splash)
+27befd0 fix(lazy): loading pill appears immediately on tab scroll trigger (no 420ms blind window)
+d3c91f4 chore(android): sync web assets (immediate loading pill)
+1ff9f83 Document loading-pill immediate visibility + local server no-store fix
+54f0ebe Document lazy-load buffer/loading addendum
+0bccb57 Sync Android WebView assets (lazy-load buffer + loading pill)
+3c5749a Lazy-load: keep ~20-post buffer ahead + show visible loading until page lands
+24fea73 Document muingiliano addendum + deployment commands
+aa36f49 Sync Android WebView assets (muingiliano fix modules)
+40b159a Remove cross-tab overlap (muingiliano) on tab/section/category switch
+bbeedc6 Add tab/section-name fix report (2026-12-28)
+f5ce978 Sync Android WebView assets with web build (tab/section fix modules)
+585ebc5 Fix empty Bidhaa/Huduma/Usafiri tabs + align section/category names with stored data
+0de0e5e Add full forensic delivery report (2026-12-28)
+ccbcf6c Add createdAt audit/backfill tooling (dry-run default, idempotent) + asset verifier; repair stale listing-visibility wiring regexes
+9c6e594 Sync Android WebView assets with web build (forensic fix modules)
+d5cb693 Fix disappearing products/posts: exhaustive pagination, realtime rebuild, cache caps
+```
+*(Commit ya ripoti hii iko juu ya orodha hii kwenye `git log`.)*
+
+## Kiambatisho B — Faili za ushahidi na ripoti za awali
+
+- `FORENSIC-DELIVERY-2026-12-28.md` — ripoti ya awali ya forensic (§ yenye matokeo ya tests ya kwanza)
+- `TAB-SECTION-FIX-2026-12-28.md` — ripoti ya tab/muingiliano/lazy (Addendum 1–4)
+- `forensic-2026-12-28/` — bundle, `fix.patch`, scripts za audit (tab_audit8–12b), outputs, screenshots (shot2–shot8)
+- `forensic-2026-12-28/github-push/` — kifurushi cha mwisho cha push (bundle + patch + maagizo + script)
