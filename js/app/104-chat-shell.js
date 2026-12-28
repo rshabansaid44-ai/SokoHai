@@ -323,7 +323,12 @@
         var _resize = window.skhChatResizeInput;
         window.skhChatResizeInput = function (force) { syncComposerState(); if (typeof _resize === 'function') _resize(force); };
         input.addEventListener('change', syncComposerState);
-        input.addEventListener('focus', syncComposerState);
+        input.addEventListener('focus', function () {
+            syncComposerState();
+            /* Baada ya keyboard kufunguka kikamilifu, hakikisha modal
+               inafuata visualViewport na ujumbe wa mwisho unaonekana. */
+            setTimeout(scheduleLayout, 350);
+        });
         syncComposerState();
         input.addEventListener('keydown', function (e) {
             if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
@@ -336,7 +341,12 @@
         var vp = window.visualViewport;
         function syncViewport() {
             frame = 0;
-            var keyboardViewport = vp && vp.height > 0 && vp.scale === 1;
+            /* [KEYBOARD FIX 2026-12-28] Gate ya awali `vp.scale === 1` iliondoa
+               vars ukurasa ukiwa umezoom (pinch) — modal ikarudi 100dvh na
+               typing bar ikafichwa nyuma ya keyboard. vv.height ni urefu wa
+               sehemu inayoonekana kwa scale yoyote, hivyo vars zinachapishwa
+               kila wakati visualViewport inapobadilika. */
+            var keyboardViewport = !!(vp && vp.height > 0);
             if (keyboardViewport) {
                 modal.style.setProperty('--ch-vh', Math.floor(vp.height) + 'px');
                 modal.style.setProperty('--ch-vtop', Math.max(0, vp.offsetTop) + 'px');
@@ -346,6 +356,12 @@
             }
             resizeInput(true); // width changed: same text can wrap to a different height
             fitPopovers();
+            /* Keyboard ikifunguka eneo la messages linapungua — ujumbe wa
+               mwisho uweze kuonekana na composer usifichwe. */
+            if (document.activeElement === input) {
+                var msgsEl = document.getElementById('chatMessages');
+                if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+            }
         }
         function scheduleLayout() {
             if (!frame) frame = requestAnimationFrame(syncViewport);
