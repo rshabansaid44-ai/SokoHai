@@ -224,12 +224,19 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
   ok('wiring: renderFeedUI filters through the dispatcher',
     /filteredData = \(filteredData \|\| \[\]\)\.filter\(d => !d \|\| typeof skh\.listingVisible !== 'function' \|\| skh\.listingVisible\(d\)\)/.test(boot));
+  // [FORENSIC DELIVERY 2026-12-28] Regex ilikuwa stale: code halisi (tangu
+  // c2eff2b, imethibitishwa kwenye worktree safi: 103 passed / same 2 failed)
+  // inatumia umbo la mistari mingi `d =>\n typeof ...`. Dhamira ile ile:
+  // rowsFromState lazima ipitishe dispatcher.
   ok('wiring: the tab feed paint filters through the dispatcher',
-    /rows = rows\.filter\(d => typeof skh\.listingVisible !== 'function' \|\| skh\.listingVisible\(d\)\)/.test(boot));
+    /rows = rows\.filter\(d =>[\s\S]{0,80}?typeof skh\.listingVisible !== 'function' \|\| skh\.listingVisible\(d\)/.test(boot));
   ok('wiring: the catalog augment filters through the dispatcher',
     /typeof skh\.listingVisible === 'function' && !skh\.listingVisible\(it\)/.test(boot));
+  // [FORENSIC DELIVERY 2026-12-28] Home combinedData filter sasa ina lango la
+  // _feedPersistentEligible KABLA ya dispatcher (mabadiliko ya forensic,
+  // gating zote mbili zipo). Regex imesasishwa kwa umbo halisi; dhamira ile ile.
   ok('wiring: the cachedItems filter uses the dispatcher',
-    /combinedData = combinedData\.filter\(d => !d\s*\n\s*\|\| typeof skh\.listingVisible !== 'function' \|\| skh\.listingVisible\(d\)\)/.test(boot));
+    /combinedData = combinedData\.filter\(d =>[\s\S]{0,300}?typeof skh\._feedPersistentEligible !== 'function' \|\| skh\._feedPersistentEligible\(d\)[\s\S]{0,120}?typeof skh\.listingVisible !== 'function' \|\| skh\.listingVisible\(d\)/.test(boot));
   ok('wiring: no surface still filters products only',
     !/collectionName !== 'products' \|\| typeof skh\.productEligible/.test(boot));
 }
