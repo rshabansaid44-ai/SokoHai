@@ -347,6 +347,10 @@
  * ONLY by tools/release_android.mjs / .github/workflows/android-release.yml after
  * the APK passed every gate (package com.sokohai.app, non-debuggable, signed with
  * the release key, versionCode increasing, SHA-256 recorded from the exact bytes).
+ * [FIREBASE SPARK 2026-12-25] That manifest is READ FROM GITHUB (raw), never from
+ * this host: Firebase Hosting (Spark) cannot store the APK, so the APK and its
+ * manifest are published as GitHub Release assets and the card links straight to
+ * the signed release asset. See MANIFEST_PATH below.
  *
  * FAIL-CLOSED, by design:
  *   - no manifest, unreachable manifest, or a manifest that fails any validation
@@ -358,7 +362,14 @@
  * never cover site content, and it works on desktop as well as on Android.
  * ========================================================================== */
 (function () { 'use strict';
-    var MANIFEST_PATH = 'downloads/sokohai-android.json';
+    /* [FIREBASE SPARK 2026-12-25] The manifest lives on GitHub, NOT on this host.
+       Firebase Hosting (Spark) cannot serve the APK and the manifest is therefore
+       never copied into dist/. The canonical manifest is the one published by the
+       Android release pipeline on the main branch; it is reachable without auth
+       and carries the exact APK URL + SHA-256 recorded from the built bytes.
+       Override (if ever needed) is still possible with
+       <meta name="skh-android-release-manifest" content="https://…">. */
+    var MANIFEST_PATH = 'https://raw.githubusercontent.com/ramadhancripto/SokoHai/main/downloads/sokohai-android.json';
     var PACKAGE = 'com.sokohai.app';
 
     function inAppWebView() {

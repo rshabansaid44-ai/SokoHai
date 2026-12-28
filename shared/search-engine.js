@@ -328,6 +328,45 @@
     var target = num(d.boostTargetViews); if (target > 0 && num(d.boostedViewsCount) >= target) return false;
     return true;
   }
+  /* [LISTING VISIBILITY 2026-12-25] Sales-channel gate for PRODUCTS.
+   * Kasoro lililothibitishwa: injini ilikuwa na kanuni ya "haiwezi kuonekana"
+   * lakini HAICHUKULII chaneli. Bidhaa yenye `salesChannels: ['pos']` (au
+   * ['manage_only']) ilionekana kwenye SEARCH lakini HAUKUWA kwenye marketplace
+   * feed (ambayo inatumia `productEligible` -> `channelsOf`). Rekodi moja,
+   * matukio tofauti — hasa "data iko sehemu moja lakini hapo nyingine".
+   *
+   * Hii ni nakala ya kanuni ya `shared/product-listing-core.mjs channelsOf`
+   * (inahusisha BIDHAA pekee; huduma/usafiri hawana chaneli).
+   * `tools/test_listing_visibility.mjs` inadumisha zote mbili sawa. */
+  var CHANNELS = ['manage_only', 'marketplace', 'pos'];
+  /**
+   * An EXACT mirror of `shared/product-listing-core.mjs channelsOf()` restricted
+   * to the one question the engine asks: is this product sold on the marketplace?
+   * Mirroring (not re-inventing) matters: the feed gate `productEligible` calls
+   * `channelsOf`, so any difference between the two is a record that shows in one
+   * surface and not the other. `tools/test_listing_visibility.mjs` keeps them equal.
+   */
+  function channelVisible(d) {
+    var p = d || {};
+    var ch = p.salesChannels;
+    if (Array.isArray(ch) && ch.length) {
+      var seen = {}, list = [];
+      ch.forEach(function (c) {
+        var v = String(c == null ? '' : c).trim().toLowerCase();
+        if (CHANNELS.indexOf(v) !== -1 && !seen[v]) { seen[v] = 1; list.push(v); }
+      });
+      // normalizeChannels(): an empty list, or manage_only combined with anything
+      // else, is NOT a valid channel set — channelsOf then falls back to the legacy
+      // isOnline/isOffline flags exactly as it always has.
+      var exclusive = list.indexOf('manage_only') !== -1 && list.length > 1;
+      if (list.length && !exclusive) return list.indexOf('marketplace') !== -1;
+    }
+    // Legacy: isOnline !== false => marketplace (bidhaa za zamani zinabaki kuonekana).
+    var online = p.isOnline !== false;
+    var offline = p.isOffline === true;
+    if (!online && !offline) return false;                  // manage_only ya zamani
+    return online;
+  }
   function eligible(d) {
     if (!d || !(d.id || d.entityId)) return false;
     if (d.archivedAt || d.deletedAt || d.archived === true || d.permanentlyDeleted === true || d.deleted === true || d.adminHidden === true || d.suspendedAt) return false;
@@ -336,6 +375,8 @@
     var st = String(d.status || d.listingStatus || '').toLowerCase();
     if (['deleted', 'archived', 'suspended', 'blocked', 'rejected', 'inactive', 'draft'].indexOf(st) !== -1) return false;
     if (d.isOnline === false || d.active === false || String(d.availabilityStatus || '').toLowerCase() === 'hidden') return false;
+    // [LISTING VISIBILITY] bidhaa ya POS/manage-only haipatikani mtandaoni.
+    if (kindOf(d) === 'products' && !channelVisible(d)) return false;
     return true;
   }
   /** Same seller + same normalised title + same price = one listing (the best one is kept). */

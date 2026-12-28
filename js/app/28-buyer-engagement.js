@@ -315,18 +315,25 @@ import './128-personal-recycle.js';
             }
             // Sync ya zamani (users.following/followers) kwa dashboard za sasa
             try {
-                const myDocRef = skh.doc(skh.db, "users", skh.currentUserData && skh.currentUserData.docId ? skh.currentUserData.docId : skh.currentUser.uid);
-                // [REPAIR 2026-10 C4] Seller's doc id comes from the public card
-                // (users/{id} is private); rules allow only our own uid in followers.
-                const card = await skh.getUserCard(sellerId);
-                if (card.exists()) {
-                    const tRef = skh.doc(skh.db, "users", (card.data() || {}).docId || sellerId);
-                    if (!wasFollowing) {
-                        await skh.updateDoc(myDocRef, { following: skh.arrayUnion(sellerId) });
-                        await skh.updateDoc(tRef, { followers: skh.arrayUnion(skh.currentUser.uid) });
-                    } else {
-                        await skh.updateDoc(myDocRef, { following: skh.arrayRemove(sellerId) });
-                        await skh.updateDoc(tRef, { followers: skh.arrayRemove(skh.currentUser.uid) });
+                // [UID CONSISTENCY 2026-12-25] UID ya Auth ndiyo funguo; `docId`
+                // ni nakala ya akiba na inaweza kuwa ya akaunti nyingine.
+                const _who = (typeof skh.resolveUserDocId === 'function')
+                    ? skh.resolveUserDocId(skh.currentUser, skh.currentUserData)
+                    : { id: (skh.currentUser && skh.currentUser.uid) || (skh.currentUserData && skh.currentUserData.docId) || '' };
+                if (_who.id) {
+                    const myDocRef = skh.doc(skh.db, "users", _who.id);
+                    // [REPAIR 2026-10 C4] Seller's doc id comes from the public card
+                    // (users/{id} is private); rules allow only our own uid in followers.
+                    const card = await skh.getUserCard(sellerId);
+                    if (card.exists()) {
+                        const tRef = skh.doc(skh.db, "users", (card.data() || {}).docId || sellerId);
+                        if (!wasFollowing) {
+                            await skh.updateDoc(myDocRef, { following: skh.arrayUnion(sellerId) });
+                            await skh.updateDoc(tRef, { followers: skh.arrayUnion(skh.currentUser.uid) });
+                        } else {
+                            await skh.updateDoc(myDocRef, { following: skh.arrayRemove(sellerId) });
+                            await skh.updateDoc(tRef, { followers: skh.arrayRemove(skh.currentUser.uid) });
+                        }
                     }
                 }
             } catch (e2) { /* hiari */ }

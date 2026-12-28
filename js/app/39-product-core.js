@@ -3,6 +3,14 @@
 import { normalizeProductUploadData, resolveVariantImages } from '../../shared/product-upload-data-core.mjs';
 import { listingProjection, normalizeChannels, legacyFlagsFor, channelsOf } from '../../shared/product-listing-core.mjs';
 import { categoryInfo } from '../../shared/category-filter-core.mjs';
+// [FILTER PIPELINE 2026-12-25] MOJA kwa muda na lango la kuonekana:
+//  - timestampOf() hushughulikia Firestore Timestamp, {seconds}, ISO na namba.
+//    `Date.parse()` ilirudisha NaN kwa Timestamp (kitu cha kawaida kutoka
+//    kwa Cloud Functions) — hivyo upangaji 'newest' ulikuwa usio thabiti.
+//  - listingVisible() ndilo lango linalotumiwa na feed, search, wasifu na
+//    dashboard. Bila kulo, `filterProducts` lingetoa orodha TOFAUTI na feed.
+import { timestampOf, sortByCreatedSafe } from '../../shared/feed-query-core.mjs';
+import { listingVisible as sharedListingVisible } from '../../shared/listing-visibility-core.mjs';
 export { normalizeProductUploadData, resolveVariantImages };
 const PUB = new Set(['draft','published','archived']);
 const AVAIL = new Set(['available','low_stock','out_of_stock','pre_order','made_to_order','hidden']);
@@ -148,19 +156,50 @@ export function scoreProduct(p,query){
   tokens.forEach(t=>{let hit=false;if(title.includes(t)){score+=45;hit=true;}if(brandModel.includes(t)){score+=30;hit=true;}if(cat.includes(t)){score+=18;hit=true;}if(attrs.includes(t)){score+=7;hit=true;}if(hit)matched++;});
   return matched===tokens.length?score+25:matched?score:0;
 }
-export function filterProducts(items,opts={}){
-  const q=txt(opts.query); let out=(items||[]).filter(productEligible).filter(p=>!q||scoreProduct(p,q)>0);
-  if(opts.category) out=out.filter(p=>low(p.category)===low(opts.category));
-  if(opts.subCategory) out=out.filter(p=>low(p.subCategory)===low(opts.subCategory));
-  if(opts.brand) out=out.filter(p=>low(p.brand)===low(opts.brand));
-  if(opts.location) out=out.filter(p=>low(p.location||p.region).includes(low(opts.location)));
-  if(opts.condition) out=out.filter(p=>low(p.condition)===low(opts.condition));
-  if(opts.productType) out=out.filter(p=>low(p.productType)===low(opts.productType));
-  if(opts.availability) out=out.filter(p=>availabilityStatus(p)===low(opts.availability));
-  if(Number.isFinite(Number(opts.minPrice))) out=out.filter(p=>number(p.price)>=Number(opts.minPrice));
-  if(Number.isFinite(Number(opts.maxPrice))) out=out.filter(p=>number(p.price)<=Number(opts.maxPrice));
-  const sort=opts.sort||'relevance';
-  out.sort((a,b)=>sort==='price_asc'?number(a.price)-number(b.price):sort==='price_desc'?number(b.price)-number(a.price):sort==='newest'?Date.parse(b.createdAt||0)-Date.parse(a.createdAt||0):(scoreProduct(b,q)-scoreProduct(a,q)||Date.parse(b.createdAt||0)-Date.parse(a.createdAt||0)));
+/**
+ * Kichujio HALISI cha bidhaa — kinachotumiwa na kila uso (search, kategoria,
+ * dashboard, marketplace) ili matokeo yawe sawa kila mahali.
+ *
+ * [FILTER PIPELINE 2026-12-25] Marekebisho ya ukweli:
+ *  1. `Date.parse(createdAt)` ILIRUDISHA NaN kwa Firestore `Timestamp` (kitu
+ *     cha kawaida kutoka Cloud Functions / rekodi za zamani). Sasa hutumia
+ *     `timestampOf()` — sawa na `tsOf` ya feed. Upangaji sasa ni thabiti.
+ *  2. Lango la `listingVisible` limeongezwa pamoja na `productEligible`,
+ *     ili pipeline hii ISITOLEE orodha tofauti na feed/search/wasifu/dashboard.
+ *  3. Rekodi za zamani (bila `createdAt`) hazipotee; hupangwa mwisho.
+ *
+ * @param {Array} items
+ * @param {{query?,category?,subCategory?,brand?,location?,condition?,productType?,
+ *          availability?,minPrice?,maxPrice?,sort?}} [opts]
+ * @returns {Array} orodha mpya (asili haibadiliki).
+ */
+export function filterProducts(items,opts){
+  // [FILTER PIPELINE 2026-12-25] `opts = {}` HAITUMIKI kwa `null` (default ya
+  // ESM inatumika TU kwa `undefined`). Mwita yeyote aliyepeana `null`
+  // angeshindwa hapa — na `catalogFilter` inapitisha `opts` moja kwa moja.
+  const o=opts||{};
+  const q=txt(o.query);
+  // [1] lango MOJA: listingVisible (safu ya kipekee) + productEligible (kanuni za bidhaa).
+  let out=(items||[]).filter(p=>sharedListingVisible(p)&&productEligible(p)).filter(p=>!q||scoreProduct(p,q)>0);
+  if(o.category) out=out.filter(p=>low(p.category)===low(o.category));
+  if(o.subCategory) out=out.filter(p=>low(p.subCategory)===low(o.subCategory));
+  if(o.brand) out=out.filter(p=>low(p.brand)===low(o.brand));
+  if(o.location) out=out.filter(p=>low(p.location||p.region).includes(low(o.location)));
+  if(o.condition) out=out.filter(p=>low(p.condition)===low(o.condition));
+  if(o.productType) out=out.filter(p=>low(p.productType)===low(o.productType));
+  if(o.availability) out=out.filter(p=>availabilityStatus(p)===low(o.availability));
+  if(Number.isFinite(Number(o.minPrice))) out=out.filter(p=>number(p.price)>=Number(o.minPrice));
+  if(Number.isFinite(Number(o.maxPrice))) out=out.filter(p=>number(p.price)<=Number(o.maxPrice));
+  const sort=o.sort||'relevance';
+  if(sort==='price_asc') out.sort((a,b)=>number(a.price)-number(b.price));
+  else if(sort==='price_desc') out.sort((a,b)=>number(b.price)-number(a.price));
+  else if(sort==='newest') out=sortByCreatedSafe(out);
+  else {
+    // [2] kivunja-sare hutumia muda HALISI, si Date.parse() isiyo thabiti.
+    const scored=out.map((p,i)=>({p,i,s:scoreProduct(p,q)}));
+    scored.sort((a,b)=>(b.s-a.s)||(timestampOf(b.p.createdAt)-timestampOf(a.p.createdAt))||(a.i-b.i));
+    out=scored.map(x=>x.p);
+  }
   return out;
 }
 export const PRODUCT_SCHEMA_VERSION=2;

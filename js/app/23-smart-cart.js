@@ -766,7 +766,17 @@ window.openSellerLogisticsTools = async function(){
   const esc = (s='') => (typeof skh.skhEscape === 'function' ? skh.skhEscape(s) : String(s).replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])));
   const money = n => 'TSh ' + (Number(n||0)).toLocaleString();
   const readCart = () => { try { skh.myCart = JSON.parse(skh.localStorage.getItem('sokohai_cart') || '[]') || []; } catch(e) { skh.myCart = skh.myCart || []; } return skh.myCart || []; };
-  const writeCart = () => { try { skh.localStorage.setItem('sokohai_cart', JSON.stringify(skh.myCart || [])); } catch(e) {} try { if(skh.currentUserData?.docId) skh.updateDoc(skh.doc(skh.db,'users',skh.currentUserData.docId), { cart: skh.myCart || [] }); } catch(e) {} };
+  // [UID CONSISTENCY 2026-12-25] NAMOJA na skh.smartCartSave(): tumia UID ya Auth
+  // (users/{id}), si `currentUserData.docId` iliyo nakala ya akaunti nyingine.
+  const writeCart = () => {
+    try { skh.localStorage.setItem('sokohai_cart', JSON.stringify(skh.myCart || [])); } catch(e) {}
+    try {
+      const who = (typeof skh.resolveUserDocId === 'function')
+        ? skh.resolveUserDocId(skh.currentUser, skh.currentUserData)
+        : { id: (skh.currentUser && skh.currentUser.uid) || (skh.currentUserData && skh.currentUserData.docId) || '' };
+      if (who.id) skh.updateDoc(skh.doc(skh.db, 'users', who.id), { cart: skh.myCart || [] });
+    } catch(e) {}
+  };
   const itemQty = x => Math.max(1, parseInt(x.qty || x.quantity || 1));
   /* [2026-11-06] Unit price = server rules (variant price, commerce mode, wholesale
      tiers by quantity) via skh.buyerUnitPrice; before, the cart charged the retail
@@ -779,9 +789,21 @@ window.openSellerLogisticsTools = async function(){
     }
     return legacyItemPrice(x);
   };
-  const itemSellerId = x => x.sellerId || x.userId || x.ownerId || x.cartMeta?.sellerId || 'unknown_seller';
+  // [IDENTITY UNIFICATION 2026-12-25] ONE owner resolver, the same precedence as
+  // firestore.rules (userId first). It used to be `sellerId || userId || ownerId`,
+  // so a cart could be grouped by a different seller key than the feed used.
+  const itemSellerId = x => skh.resolveOwnerId(x) || (x.cartMeta && x.cartMeta.sellerId) || 'unknown_seller';
   const itemSellerName = x => x.sellerName || x.ownerName || x.seller || x.cartMeta?.sellerName || 'Seller';
-  const itemImg = x => { try { return skh.getOptimizedImageUrl(x.image || x.images?.[0] || x.cartMeta?.productImages?.[0] || ''); } catch(e) { return x.image || x.images?.[0] || ''; } };
+  // [IMAGE RESOLVER 2026-12-26] njia MOJA kwa kila uso. `productImages` ndogo
+  // ndiyo chini ya mpangilio — ilikuwa imeonekana tu kwa fallback ya hapa.
+  const itemImg = x => {
+    try {
+      const r = skh.resolveImageUrl(x, {});
+      return r.url ? skh.getOptimizedImageUrl(r.url) : '';
+    } catch(e) {
+      return (x && (x.image || x.images?.[0])) || '';
+    }
+  };
 
   function cartTotals(){
     const items = readCart();

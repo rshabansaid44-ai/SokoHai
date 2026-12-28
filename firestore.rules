@@ -240,6 +240,16 @@ service cloud.firestore {
         isAdmin()
       );
     }
+    // Services use the same canonical ownership contract as products.
+    // Legacy sellerId remains valid only when canonical userId is absent.
+    function ownsService(data) {
+      return signedIn() && (
+        data.get('userId', '') == request.auth.uid ||
+        legacySellerOwner(data) ||
+        (('managedByAgentUid' in data) && data.managedByAgentUid == request.auth.uid && isApprovedAgent()) ||
+        isAdmin()
+      );
+    }
     function validProduct(data) {
       return data.title is string && data.title.size() >= 2 && data.title.size() <= 140
         && (!('quantityPrecision' in data) || data.quantityPrecision in [0, 1, 2, 3])
@@ -396,14 +406,7 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    function ownsService(data) {
-      return signedIn() && (
-        data.get('userId', '') == request.auth.uid ||
-        legacySellerOwner(data) ||
-        (('managedByAgentUid' in data) && data.managedByAgentUid == request.auth.uid && isApprovedAgent()) ||
-        isAdmin()
-      );
-    }
+
     function validService(data) {
       return data.keys().size() <= 75
         && data.title is string && data.title.trim().size() >= 2 && data.title.size() <= 140

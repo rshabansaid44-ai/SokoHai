@@ -18,6 +18,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <!-- Owner-configured download offer. Leave empty/absent until a signed release APK has an approved HTTPS URL. -->
     <meta name="skh-android-apk-url" content="">
+    <!-- [FIREBASE SPARK 2026-12-25] Manifest ya APK inayosomwa na js/10-pwa-install.js.
+         Firebase Hosting (Spark) haiwezi kuhifadhi APK wala kuipatia manifest kutoka dist/,
+         kwa hiyo manifest inasomwa moja kwa moja kutoka GitHub (raw, bila auth).
+         Badilisha ikiwa repo/branch inabadilika. -->
+    <meta name="skh-android-release-manifest" content="https://raw.githubusercontent.com/ramadhancripto/SokoHai/main/downloads/sokohai-android.json">
     <!-- [PERF 2026-11-08] Firebase SDK inapakiwa kutoka www.gstatic.com na data
          kutoka firestore.googleapis.com (ona js/app/00-bootstrap.js). Preconnect
          hufungua DNS+TLS mapema — hint pekee, haibadilishi tabia yoyote. -->

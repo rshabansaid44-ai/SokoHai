@@ -20,6 +20,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -85,6 +86,69 @@ internal fun marketplaceWebCacheMode(isOnline: Boolean): Int =
 internal fun marketplaceShouldReserveNoticeSpace(hasSuccessfulPage: Boolean, hasLoadError: Boolean): Boolean =
     hasSuccessfulPage && hasLoadError
 
+internal fun marketplaceBundledAssetPath(
+    rawUrl: String,
+    configuredUrl: String,
+    isForMainFrame: Boolean
+): String? {
+    val target = try { URI(rawUrl) } catch (_: Exception) { return null }
+    val configured = try { URI(configuredUrl) } catch (_: Exception) { return null }
+
+    if (!target.isAbsolute || !configured.isAbsolute ||
+        target.rawUserInfo != null || configured.rawUserInfo != null ||
+        !target.scheme.equals(configured.scheme, ignoreCase = true) ||
+        !target.host.equals(configured.host, ignoreCase = true) ||
+        target.port != configured.port
+    ) return null
+
+    val rawPath = target.rawPath ?: return null
+    val encodedPath = rawPath.lowercase()
+    if (encodedPath.contains("%2e") || encodedPath.contains("%2f") ||
+        encodedPath.contains("%5c") || rawPath.contains('\\')
+    ) return null
+
+    val decoded = target.path ?: return null
+    if (decoded.contains('\\') || decoded.contains('\u0000')) return null
+
+    val segments = decoded.split('/')
+    if (segments.any { it == "." || it == ".." }) return null
+    val privateSurfaces = listOf("admin", "downloads", "__fn", "__auth", "__fs", "api")
+    if (segments.any { segment -> privateSurfaces.any { it.equals(segment, ignoreCase = true) } }) return null
+
+    val relative = decoded.trimStart('/')
+    if (relative.isBlank()) return "index.html"
+    if (isForMainFrame && !relative.substringAfterLast('/').contains('.')) return "index.html"
+    return relative
+}
+
+internal fun marketplaceBundledMimeType(path: String): String =
+    when (path.substringAfterLast('.').lowercase()) {
+        "html", "htm" -> "text/html"
+        "css" -> "text/css"
+        "js", "mjs" -> "application/javascript"
+        "json", "map" -> "application/json"
+        "svg" -> "image/svg+xml"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "ico" -> "image/x-icon"
+        "woff" -> "font/woff"
+        "woff2" -> "font/woff2"
+        "ttf" -> "font/ttf"
+        "otf" -> "font/otf"
+        "mp4" -> "video/mp4"
+        "webm" -> "video/webm"
+        "txt" -> "text/plain"
+        else -> "application/octet-stream"
+    }
+
+internal fun marketplaceBundledTextEncoding(path: String): String? =
+    if (marketplaceBundledMimeType(path).startsWith("text/") ||
+        marketplaceBundledMimeType(path) in setOf(
+            "application/javascript", "application/json", "image/svg+xml"
+        )
+    ) "UTF-8" else null
 private val DEFAULT_MARKETPLACE_URL = BuildConfig.MARKETPLACE_URL
 private const val STARTUP_TIMEOUT_MS = 25_000L
 private const val STARTUP_CHANNEL = "SokoHaiStartup"
@@ -531,6 +595,38 @@ fun WebMarketplaceScreen(
                     isFocusableInTouchMode = true
 
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: WebResourceRequest
+                        ): WebResourceResponse? {
+                            if (webView !== view || isOnline || request.method != "GET") return null
+                            val target = request.url.toString()
+                            if (!isTrustedSokoHaiUrl(target)) return null
+                            val mappedPath = marketplaceBundledAssetPath(
+                                target,
+                                DEFAULT_MARKETPLACE_URL,
+                                request.isForMainFrame
+                            ) ?: return null
+                            var assetPath = "web/$mappedPath"
+                            if (request.isForMainFrame &&
+                                (!mappedPath.substringAfterLast('/').contains('.') || mappedPath == "index.html")
+                            ) {
+                                assetPath = "web/index.html"
+                            }
+                            val bundledPath = assetPath
+                            return try {
+                                val stream = viewContext.assets.open(bundledPath)
+                                WebResourceResponse(
+                                    marketplaceBundledMimeType(mappedPath),
+                                    marketplaceBundledTextEncoding(mappedPath),
+                                    stream
+                                )
+                            } catch (_: java.io.IOException) {
+                                null
+                            } catch (_: SecurityException) {
+                                null
+                            }
+                        }
                         override fun shouldOverrideUrlLoading(
                             view: WebView,
                             request: WebResourceRequest
@@ -840,7 +936,7 @@ fun WebMarketplaceScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            if (!isOnline) "Nje ya mtandao · maudhui yaliyohifadhiwa bado yanaonekana."
+                            if (!isOnline) "Nje ya mtandao Â· maudhui yaliyohifadhiwa bado yanaonekana."
                             else "Ukurasa haupatikani. Jaribu tena.",
                             modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.onErrorContainer,
@@ -880,7 +976,7 @@ fun WebMarketplaceScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 CircularProgressIndicator()
-                Text("Inafungua SokoHai…", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium)
+                Text("Inafungua SokoHaiâ€¦", modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -948,3 +1044,5 @@ private fun isNetworkAvailable(context: Context): Boolean {
     val isValidated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     return hasInternet && isValidated
 }
+
+

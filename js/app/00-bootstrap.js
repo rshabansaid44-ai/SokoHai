@@ -5,7 +5,12 @@
 // Mutable state & helpers zote za kiwango cha juu zimehamia kwenye `skh` object.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
-import { getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithCustomToken, signOut, updateProfile, updatePassword, signInWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, sendPasswordResetEmail, sendEmailVerification, verifyPasswordResetCode, confirmPasswordReset } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+import { getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithCustomToken, signOut, updateProfile, updatePassword, signInWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, sendPasswordResetEmail, sendEmailVerification, verifyPasswordResetCode, confirmPasswordReset, fetchSignInMethodsForEmail, signInWithCredential, unlink } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+// [IDENTITY UNIFICATION 2026-12-25] Shared identity and account linking.
+import { validateAssistSession as acValidateAssistSession, isApprovedAgentUser as acIsApprovedAgentUser, isExpired as acIsExpired, parseSession as acParseSession, refusalMessage as acRefusalMessage, ASSIST_SESSION_KEY as AC_SESSION_KEY, ASSIST_PROFILE_RETRIES as AC_PROFILE_RETRIES, ASSIST_RETRY_DELAY_MS as AC_RETRY_DELAY_MS, REFUSAL as AC_REFUSAL } from '../../shared/assist-session-core.mjs';
+import { normalizeEmail, isValidEmail, isSameEmail, maskEmail, planForAuthError, planForMethods, resolveOwnerId, ownerKeyOf, isOwnedBy, sameIdentity, linkProfilePatch, detectDuplicateProfile, message as identityMessage, OWNER_KEYS, resolveUserDocId, canonicalUserDocId, profileBelongsToAuth } from '../../shared/identity-core.mjs';
+import { resolveImageUrl as imgResolveImageUrl, resolveAvatarUrl as imgResolveAvatarUrl, imageList as imgImageList, classifyUrl as imgClassifyUrl, classifyImageFailure as imgClassifyImageFailure, optimizeImageUrl as imgOptimizeImageUrl, imageUrlForUi as imgImageUrlForUi, placeholderDataUri as imgPlaceholderDataUri, LISTING_IMAGE_FIELDS as IMG_LISTING_FIELDS, AVATAR_FIELDS as IMG_AVATAR_FIELDS } from '../../shared/image-resolver-core.mjs';
+import { initializeFirestore, persistentLocalCache } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { getFirestore, connectFirestoreEmulator, collection, addDoc, onSnapshot, query, orderBy, limit, where, updateDoc, doc, increment, arrayUnion, arrayRemove, getDocs, getDoc, getCountFromServer, startAfter, setDoc, deleteDoc, runTransaction, writeBatch, serverTimestamp, deleteField, documentId } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
 import { getFunctions, httpsCallable, httpsCallableFromURL } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-functions.js";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app-check.js";
@@ -22,6 +27,13 @@ import { buildMarketplaceSections, boostEligibility, MARKET_RANKING_VERSION } fr
 import { psRatingDisplay } from './39-showcase-logic.js';
 import { createPublicFeedCache, installMarketplaceNetworkRecovery, readFeedRowsForRefresh } from '../../shared/public-feed-cache.mjs';
 import { buildProductWrite, validateProduct, filterProducts, scoreProduct, productEligible, publicationStatus, availabilityStatus, normalizeVariants, normalizeConcreteVariantCombinations, normalizeTaxonomyMetadata, normalizeProductUploadData, resolveVariantImages, PRODUCT_SCHEMA_VERSION } from './39-product-core.js';
+// [LISTING VISIBILITY 2026-12-25] ONE answer to "may this listing be seen?" for
+// products, services and transport, used by feed, search, profile and dashboard.
+import { lifecycleVisible as lvLifecycleVisible, serviceEligible as lvServiceEligible, driverEligible as lvDriverEligible, listingVisible as lvListingVisible, collectionOf as lvCollectionOf, REMOVED_STATUSES as LV_REMOVED_STATUSES, TRANSPORT_COLLECTIONS as LV_TRANSPORT_COLLECTIONS } from '../../shared/listing-visibility-core.mjs';
+// [LEGACY DATA 2026-12-25] mipango ya query + upangaji usio na NaN. Inaweka
+// rekodi zisizo na `createdAt` (ambazo Firestore `orderBy` huziacha nje)
+// kurudi kwenye feed bila kubadilisha njia ya kudumu.
+import { feedFilterPlan as fqFeedFilterPlan, mergeLegacyRecords as fqMergeLegacy, sortByCreatedSafe as fqSortByCreated, isLegacyRecord as fqIsLegacy, hasUsableCreatedAt as fqHasCreatedAt, timestampOf as fqTimestampOf, recordKey as fqRecordKey, sweepNeeded as fqSweepNeeded, markSwept as fqMarkSwept, sweepCacheKey as fqSweepCacheKey, LEGACY_SWEEP_LIMIT as FQ_LEGACY_SWEEP_LIMIT, FEED_PAGE_LIMIT as FQ_FEED_PAGE_LIMIT, catalogFilter as fqCatalogFilter, shouldSweepMore as fqShouldSweepMore, LEGACY_SWEEP_MAX_PAGES as FQ_LEGACY_SWEEP_MAX_PAGES } from '../../shared/feed-query-core.mjs';
 
 const skh = {};
 // [REMEDIATION R4] one canonical category identity for feed, filters and images.
@@ -38,6 +50,45 @@ skh.buildProductWrite = buildProductWrite;
 skh.normalizeTaxonomyMetadata = normalizeTaxonomyMetadata;
 skh.validateProduct = validateProduct;
 skh.filterProducts = filterProducts;
+/**
+ * [FILTER PIPELINE 2026-12-25] KIINGILIO CHA PEKEE cha "orodha gani hii uso
+ * inaweza kuiona, kwa vichujio hivi?".
+ *
+ * Awali kila uso ulikuwa na `.filter(...)` yake mwenyewe, na `filterProducts`
+ * ulikuwa umeandikwa lakini HAUKUTUMIWA na mtu (imekaguliwa: hakuna mwita
+ * wowote nje ya 00-bootstrap.js). Hivyo kila uso ulikuwa na uamuzi wake mwenyewe, na matokeo
+ * yalitofautiana kati ya search, kategoria, dashboard na marketplace.
+ *
+ * @param {Array} items
+ * @param {object} [opts] vichujio vya muundo (category/brand/price/...)
+ * @param {boolean} [opts.structured] true = bidhaa hupitia filterProducts
+ * @returns {Array} orodha mpya.
+ */
+skh.catalogFilter = function catalogFilter(items, opts) {
+    // [FILTER PIPELINE 2026-12-25] mantiki iko kwenye moduli safi (inayoweza
+    // kupimwa); hapa ni kivuko tu kinachopitisha lango na kichujio cha bidhaa.
+    return fqCatalogFilter(items, opts, {
+        visible: typeof skh.listingVisible === 'function' ? skh.listingVisible : null,
+        productFilter: typeof filterProducts === 'function' ? filterProducts : null
+    });
+};
+// [LEGACY DATA 2026-12-25] mipango ya query + upangaji wa rekodi za zamani.
+skh.feedFilterPlan = fqFeedFilterPlan;
+skh.mergeLegacyRecords = fqMergeLegacy;
+skh.sortByCreatedSafe = fqSortByCreated;
+skh.isLegacyRecord = fqIsLegacy;
+skh.shouldSweepMore = fqShouldSweepMore;
+skh.LEGACY_SWEEP_MAX_PAGES = FQ_LEGACY_SWEEP_MAX_PAGES;
+skh.hasUsableCreatedAt = fqHasCreatedAt;
+skh.timestampOf = fqTimestampOf;
+skh.recordKey = fqRecordKey;
+skh.sweepCacheKey = fqSweepCacheKey;
+skh.sweepNeeded = fqSweepNeeded;
+skh.markSwept = fqMarkSwept;
+skh.LEGACY_SWEEP_LIMIT = FQ_LEGACY_SWEEP_LIMIT;
+// [LEGACY DATA] funguo za tab ambazo sweep ya rekodi za zamani imeshafanyika
+// kwenye sesheni hii â€” ili usitumie reads tena kwa kila paint.
+skh._legacySwept = (typeof Set === 'function') ? new Set() : Object.create(null);
 skh.scoreProduct = scoreProduct;
 skh.productEligible = productEligible;
 skh.psRatingDisplay = psRatingDisplay;
@@ -48,6 +99,50 @@ skh.normalizeConcreteVariantCombinations = normalizeConcreteVariantCombinations;
 skh.normalizeProductUploadData = normalizeProductUploadData;
 skh.resolveVariantImages = resolveVariantImages;
 skh.PRODUCT_SCHEMA_VERSION = PRODUCT_SCHEMA_VERSION;
+// [IDENTITY UNIFICATION 2026-12-25] one account per e-mail, one owner resolver.
+skh.normalizeEmail = normalizeEmail;
+skh.isValidEmail = isValidEmail;
+skh.isSameEmail = isSameEmail;
+skh.maskEmail = maskEmail;
+skh.planForAuthError = planForAuthError;
+skh.planForMethods = planForMethods;
+skh.resolveOwnerId = resolveOwnerId;
+// [UID CONSISTENCY 2026-12-25] ID halisi ya `users/{id}` ni UID ya Auth;
+// `currentUserData.docId` ni nakala ya akiba tu (inaweza kuwa ya akaunti nyingine).
+skh.resolveUserDocId = resolveUserDocId;
+skh.canonicalUserDocId = canonicalUserDocId;
+skh.profileBelongsToAuth = profileBelongsToAuth;
+// [IMAGE RESOLVER 2026-12-26] njia MOJA ya kupata picha kutoka kwa majina ya
+// uwanja 7 (image, images, imageUrl, photoURL, imagesArray, coverImage, avatarUrl).
+// Zamani kila uso ulikuwa na mpangilio wake â€” rekodi moja, picha tofauti.
+skh.resolveImageUrl = imgResolveImageUrl;
+skh.resolveAvatarUrl = imgResolveAvatarUrl;
+skh.imageList = imgImageList;
+skh.classifyUrl = imgClassifyUrl;
+skh.classifyImageFailure = imgClassifyImageFailure;
+skh.imageUrlForUi = imgImageUrlForUi;
+skh.placeholderDataUri = imgPlaceholderDataUri;
+skh.IMAGE_FIELDS = IMG_LISTING_FIELDS;
+skh.AVATAR_FIELDS = IMG_AVATAR_FIELDS;
+// [ASSIST IDENTITY 2026-12-25] kikao cha msaada HAKIBADILISHI utambulisho
+// isipokuwa kikathibitishwa: agentId == UID ya sasa, hakijaisha muda, na
+// mtumiaji ni wakala ALIYEIDHINIWA (sawa na firestore.rules::isApprovedAgent()).
+skh.validateAssistSession = acValidateAssistSession;
+skh.isApprovedAgentUser = acIsApprovedAgentUser;
+skh.isAssistExpired = acIsExpired;
+skh.parseAssistSession = acParseSession;
+skh.assistRefusalMessage = acRefusalMessage;
+skh.ASSIST_SESSION_KEY = AC_SESSION_KEY;
+skh.ASSIST_PROFILE_RETRIES = AC_PROFILE_RETRIES;
+skh.ASSIST_RETRY_DELAY_MS = AC_RETRY_DELAY_MS;
+skh.ASSIST_REFUSAL = AC_REFUSAL;
+skh.ownerKeyOf = ownerKeyOf;
+skh.isOwnedBy = isOwnedBy;
+skh.sameIdentity = sameIdentity;
+skh.linkProfilePatch = linkProfilePatch;
+skh.detectDuplicateProfile = detectDuplicateProfile;
+skh.identityMessage = identityMessage;
+skh.OWNER_KEYS = OWNER_KEYS;
 
 // Mirror ya Firebase imports -> skh (faili za feature zinazifikia kupitia skh)
 skh.initializeApp = initializeApp;
@@ -67,7 +162,15 @@ skh.sendPasswordResetEmail = sendPasswordResetEmail;
 skh.verifyPasswordResetCode = verifyPasswordResetCode;   // [R15] in-app password reset
 skh.confirmPasswordReset = confirmPasswordReset;
 skh.sendEmailVerification = sendEmailVerification;
+// [IDENTITY UNIFICATION 2026-12-25] the Firebase primitives that make linking possible.
+skh.linkWithCredential = linkWithCredential;
+skh.fetchSignInMethodsForEmail = fetchSignInMethodsForEmail;
+skh.signInWithCredential = signInWithCredential;
+skh.unlink = unlink;
 skh.getFirestore = getFirestore;
+skh.initializeFirestore = initializeFirestore;
+skh.persistentLocalCache = persistentLocalCache;
+skh.firestoreCacheMode = "memory";
 skh.collection = collection;
 skh.addDoc = addDoc;
 skh.onSnapshot = onSnapshot;
@@ -114,7 +217,7 @@ skh.createRideRequest = async function createRideRequest(data, rideId) {
     /* [PART 5B-3 2026-11-25] Kizuizi cha mwisho cha client kwenye KITUO KIMOJA cha
        uandishi: ride yenye anwani ya kufikishiwa tupu haijaandikwa kabisa (hakuna
        hati ya ride_requests wala private/contact). Mamlaka ya mwisho ni server
-       (functions/routing-core.js → requireDestination). */
+       (functions/routing-core.js â†’ requireDestination). */
     const destCore = (typeof globalThis !== 'undefined' && globalThis.SKHDestinationCore) ||
         (typeof window !== 'undefined' && window.SKHDestinationCore) || null;
     if (destCore) {
@@ -191,12 +294,12 @@ skh.getUserCard = async function getUserCard(uid) {
      endpoint hurudishwa na SDK kama functions/not-found, na mara nyingi
      ujumbe "INTERNAL"; pia unavailable/deadline/network).
    - Haiandili upya makosa HALISI ya biashara (permission-denied,
-     invalid-argument, unauthenticated) — hayana alama ya fnDown.
+     invalid-argument, unauthenticated) â€” hayana alama ya fnDown.
    - Huhifadhi kosa asili (code + message) ili fallback zilizopo
      (negotiation/comments/agent/routing) ziendelee kufanya kazi, na
      huongeza tu: e.fnDown=true na e.friendlyMessage (Kiswahili).
    - Huweka bendela skh.functionsDown na kutuma tukio 'skh:functions-down'
-     na kutoa onyo moja lisilo la kukatiza (toast) — hakuna tena "INTERNAL"
+     na kutoa onyo moja lisilo la kukatiza (toast) â€” hakuna tena "INTERNAL"
      mbichi inayorushwa kwa mtumiaji.
    ============================================================ */
 skh._functionsRegion = 'europe-west1';
@@ -216,7 +319,7 @@ skh.isLocalEnv = (function () {
    Cloud Billing: `node functions/local-server.js` inaendesha functions ZILEZILE
    (functions/index.js) kwenye kompyuta yako. Callables zinaelekezwa huko pale:
      - ukurasa umefunguliwa kupitia local server (inaweka window.SKH_FUNCTIONS_URL), au
-     - localStorage 'skh_functions_url' (skhUseLocalFunctions()) — mf. site ya Netlify
+     - localStorage 'skh_functions_url' (skhUseLocalFunctions()) â€” mf. site ya Netlify
        kwenye kompyuta ileile inayoendesha server.
    Bila mpangilio huo, wiring ya Cloud (europe-west1) haibadiliki. */
 skh.functionsBaseUrl = (function () {
@@ -230,7 +333,7 @@ skh.functionsBaseUrl = (function () {
 window.skhUseLocalFunctions = function (url) {
     var u = String(url || 'http://localhost:5055/__fn').replace(/\/+$/, '');
     try { window.localStorage.setItem('skh_functions_url', u); } catch (e) {}
-    console.info('[Functions] Sasa zinaelekezwa: ' + u + ' — ukurasa unapakiwa upya.');
+    console.info('[Functions] Sasa zinaelekezwa: ' + u + ' â€” ukurasa unapakiwa upya.');
     window.location.reload();
 };
 window.skhUseCloudFunctions = function () {
@@ -336,7 +439,7 @@ function markFunctionsDown(name, e) {
     skh.functionsDownSince = skh.functionsDownSince || Date.now();
     try {
         window.dispatchEvent(new CustomEvent('skh:functions-down', { detail: { name: name, code: fnErrorCode(e) } }));
-    } catch (evtErr) { /* CustomEvent haipo — puuza */ }
+    } catch (evtErr) { /* CustomEvent haipo â€” puuza */ }
     // Onyo MOJA lisilo la kukatiza (kila angalau dakika 10), badala ya
     // kurundika maelfu ya alert zenye "INTERNAL".
     try {
@@ -372,7 +475,7 @@ skh.wrapCallable = function (name) {
     // kwa sekunde 30; wito hurudisha kosa la 'haipatikani' mara moja
     // (fallback za kawaida hufanya kazi). Mwito wowote ukifanikiwa,
     // kizingiti hufunguliwa tena papo hapo.
-    /* [FIX 2026-09-15] Cooldown ilikuwa sekunde 30 — fupi mno kwa function
+    /* [FIX 2026-09-15] Cooldown ilikuwa sekunde 30 â€” fupi mno kwa function
        ambayo HAIPO kabisa (404). Kila sekunde 30 kila mwito ulijaribu tena,
        ukijaza console kwa CORS/ERR_FAILED (mf. deliveryRouteSweep ikirudia).
        Sasa: 30s kwa hitilafu ya muda, LAKINI dakika 10 kwa function
@@ -385,9 +488,9 @@ skh.wrapCallable = function (name) {
     function syntheticDown(kind) {
         var e = new Error('Cloud Functions hazipatikani kwa muda huu (server haijatumwa au mtandao umekatika).');
         e.code = 'functions/unavailable';
-        // [D-08] 'missing' = 404 iliyothibitishwa kabla (endpoint HAIPO — server
+        // [D-08] 'missing' = 404 iliyothibitishwa kabla (endpoint HAIPO â€” server
         // haijatekeleza kitendo chochote => fallback ya moja kwa mwa ni salifu).
-        // 'unreachable' = hitilafu ya muda/njia (ambigu — HAIJARUDIWI).
+        // 'unreachable' = hitilafu ya muda/njia (ambigu â€” HAIJARUDIWI).
         if (kind) e.kind = kind;
         return normalizeFnCallError(name, e);
     }
@@ -515,7 +618,7 @@ skh.localStorage = skh.safeLocalStorage;
 /* [LOCATION 2026-11-21] ROOT CAUSE of wrong locations, removed: navigator.geolocation was wrapped here so that ANY
  * failure (permission denied, no GPS, timeout) called the SUCCESS callback with Dar es Salaam (-6.7924, 39.2083)
  * and an accuracy of 10 m. Every user outside Dar who denied or lost GPS was therefore placed in Dar es Salaam as a
- * "precise" fix — in the location bar, in distance sorting, in new listings and in tracking. Failures now reach the
+ * "precise" fix â€” in the location bar, in distance sorting, in new listings and in tracking. Failures now reach the
  * caller's error callback unchanged; js/app/84-location-fast.js shows "Chagua eneo" and lets the user pick a region. */
 
 document.addEventListener('submit', function(e) {
@@ -655,10 +758,10 @@ skh.firebaseConfig = {
     };
 /* [ADS-AUTH FIX 2026-09-25] LOCAL EMULATOR TU. local-server.js (emulator mode)
    huweka window.SKH_EMULATOR. Bila hii, browser ilitumia Auth/Firestore ya
-   PRODUCTION wakati functions za local zinatumia emulator → kila callable yenye
+   PRODUCTION wakati functions za local zinatumia emulator â†’ kila callable yenye
    token = 401 (aud mismatch), na creatives/announcements ziliandikwa production
    huku creativePublish/adsRequestDelivery zikisoma emulator. Production hosting
-   haiweki SKH_EMULATOR, na tunadai isLocalEnv + SKH_LOCAL_FUNCTIONS_SERVER →
+   haiweki SKH_EMULATOR, na tunadai isLocalEnv + SKH_LOCAL_FUNCTIONS_SERVER â†’
    tabia ya production haibadiliki. */
 skh.emulator = (function () {
     try {
@@ -672,8 +775,8 @@ skh.emulator = (function () {
 /* [HARDENING 2026-11-16] ENVIRONMENT GATE (fail-closed). The host decides the Firebase project
    (js/00-config.js FIREBASE_ENVIRONMENTS + skhResolveFirebaseEnv): production hosts -> production,
    staging site (and its Netlify branch/preview deploys) -> the staging project, local emulator ->
-   emulator. ANY other host — a Netlify deploy preview of the production site, a copy of the site,
-   localhost without the emulator — gets a clear message and Firebase is NEVER initialised. */
+   emulator. ANY other host â€” a Netlify deploy preview of the production site, a copy of the site,
+   localhost without the emulator â€” gets a clear message and Firebase is NEVER initialised. */
 skh.firebaseEnv = null;
 (function () {
     var cfg = window.SOKOHAI_CONFIG || {};
@@ -701,7 +804,7 @@ skh.firebaseEnv = null;
             + '<p style="margin:0 0 12px;color:#334155;font-size:14px;line-height:1.5;">Mazingira haya hayajasanidiwa. Ukurasa huu hauunganishwi na database yoyote, kwa usalama.</p>'
             + '<p style="margin:0 0 4px;font-size:13px;color:#475569;">Host: <code>' + esc(window.location.hostname) + '</code></p>'
             + '<p style="margin:0;font-size:13px;color:#475569;">Sababu: <code>' + esc(reason) + '</code></p>'
-            + '<p style="margin:14px 0 0;font-size:12.5px;color:#64748b;">Tumia <b>' + esc(String((window.SOKOHAI_CONFIG && window.SOKOHAI_CONFIG.CANONICAL_ORIGIN) || 'https://sokohai.com').replace(/^https?:\/\//, '')) + '</b>. Msimamizi: ongeza host hii kwenye <code>js/00-config.js → FIREBASE_ENVIRONMENTS</code>.</p></div>';
+            + '<p style="margin:14px 0 0;font-size:12.5px;color:#64748b;">Tumia <b>' + esc(String((window.SOKOHAI_CONFIG && window.SOKOHAI_CONFIG.CANONICAL_ORIGIN) || 'https://sokohai.com').replace(/^https?:\/\//, '')) + '</b>. Msimamizi: ongeza host hii kwenye <code>js/00-config.js â†’ FIREBASE_ENVIRONMENTS</code>.</p></div>';
         (document.body || document.documentElement).appendChild(box);
     } catch (e) {}
     console.error('[SokoHai] Environment not configured for host "' + window.location.hostname + '" (' + reason + '). Firebase NOT initialised.');
@@ -741,13 +844,35 @@ window.skhAppCheckHeaders = async function () {
 
 skh.auth = skh.getAuth(skh.fApp);
 
-skh.db = skh.getFirestore(skh.fApp);
+// [OFFLINE PERSISTENCE] Initialize Firestore once; emulator stays memory-only.
+if (!skh.db) {
+    if (skh.emulator) {
+        skh.db = skh.getFirestore(skh.fApp);
+        skh.firestoreCacheMode = 'emulator-memory';
+    } else if (typeof indexedDB !== "undefined") {
+        try {
+            skh.db = initializeFirestore(skh.fApp, { localCache: persistentLocalCache({}) });
+            skh.firestoreCacheMode = 'persistent';
+            console.info("[SokoHai] Firestore persistent cache enabled.");
+        } catch (err) {
+            console.error("[SokoHai] Firestore persistence initialization failed; using memory cache.", {
+                code: err.code,
+                error: err
+            });
+            skh.db = skh.getFirestore(skh.fApp);
+            skh.firestoreCacheMode = 'memory-fallback';
+        }
+    } else {
+        skh.db = skh.getFirestore(skh.fApp);
+        skh.firestoreCacheMode = 'memory';
+    }
+}
 
 if (skh.emulator) {
     try {
         if (skh.emulator.authUrl) connectAuthEmulator(skh.auth, skh.emulator.authUrl, { disableWarnings: true });
         connectFirestoreEmulator(skh.db, skh.emulator.firestore.host, Number(skh.emulator.firestore.port));
-        console.info('[SokoHai] LOCAL EMULATOR: project ' + skh.emulator.projectId + ' — Auth ' + (skh.emulator.authUrl || '(production!)') + ', Firestore ' + skh.emulator.firestore.host + ':' + skh.emulator.firestore.port);
+        console.info('[SokoHai] LOCAL EMULATOR: project ' + skh.emulator.projectId + ' â€” Auth ' + (skh.emulator.authUrl || '(production!)') + ', Firestore ' + skh.emulator.firestore.host + ':' + skh.emulator.firestore.port);
     } catch (err) { console.warn('[SokoHai] emulator connect failed:', err && err.message); }
 }
 
@@ -764,7 +889,7 @@ if (window.skhWalletRegisterCallables) window.skhWalletRegisterCallables({
         release: skh.wrapCallable("escrowRelease")
     });
 
-// [PesaPal] handler ya kurudi (17-pesapal-return.js) — Firestore + apiKey
+// [PesaPal] handler ya kurudi (17-pesapal-return.js) â€” Firestore + apiKey
 if (window.skhPesaPalReturnRegister) window.skhPesaPalReturnRegister({ db: skh.db, collection: skh.collection, query: skh.query, where: skh.where, limit: skh.limit, getDocs: skh.getDocs, updateDoc: skh.updateDoc, setDoc: skh.setDoc, getDoc: skh.getDoc, doc: skh.doc, addDoc: skh.addDoc, apiKey: (skh.firebaseConfig && skh.firebaseConfig.apiKey) || '' });
 
 try { window.skhServerPaymentsStatus = skh.wrapCallable("pesapalTransactionStatus"); } catch (e) { console.warn("[PesaPal] status callable haikusajiliwa:", e && e.message); }
@@ -775,7 +900,7 @@ try {
         window.skhServerPaymentsCheckout = skh.wrapCallable("pesapalCheckout");
     } catch (e) { console.warn("[PesaPal] httpsCallable haikusajiliwa:", e && e.message); }
 
-// [CUSTODY 2026-09] Chain of Custody — server callables (kukubali + token + uthibitisho).
+// [CUSTODY 2026-09] Chain of Custody â€” server callables (kukubali + token + uthibitisho).
 try { window.skhCustodyServerAccept = skh.wrapCallable("deliveryAccept"); } catch (e) { console.warn("[Custody] accept callable haikusajiliwa:", e && e.message); }
 try { window.skhCustodyServerGenerateToken = skh.wrapCallable("deliveryGenerateToken"); } catch (e) { console.warn("[Custody] generateToken callable haikusajiliwa:", e && e.message); }
 try { window.skhCustodyServerConfirmCustody = skh.wrapCallable("deliveryConfirmCustody"); } catch (e) { console.warn("[Custody] confirmCustody callable haikusajiliwa:", e && e.message); }
@@ -790,7 +915,7 @@ try { window.skhCustodyServerPassengerBoard = skh.wrapCallable("deliveryPassenge
 try { window.skhCustodyServerRevokeTokens = skh.wrapCallable("deliveryRevokeTokens"); } catch (e) { console.warn("[Custody] revoke callable haikusajiliwa:", e && e.message); }
 try { window.skhCustodyServerCancel = skh.wrapCallable("deliveryCancel"); } catch (e) { console.warn("[Custody] cancel callable haikusajiliwa:", e && e.message); }
 
-// [REQUEST ROUTING 2026-09] Routing Engine — ofa kwa mawakala waliostahili,
+// [REQUEST ROUTING 2026-09] Routing Engine â€” ofa kwa mawakala waliostahili,
 // accept/decline, muda-kuisha/reassignment, na kurudia routing.
 try { window.skhRoutingServerRouteBooking = skh.wrapCallable("deliveryRouteBooking"); } catch (e) { console.warn("[Routing] routeBooking callable haikusajiliwa:", e && e.message); }
 try { window.skhRoutingServerPlanCorridor = skh.wrapCallable("deliveryPlanCorridor"); } catch (e) { console.warn("[Routing] planCorridor callable haikusajiliwa:", e && e.message); }
@@ -806,7 +931,7 @@ var skhTF = function skhTF(key, fb) {
     return fb;
 };
 skh.skhTF = skhTF;
-// Two-arg form: skhTF(key, fallback) — tumikiwa katika blocks ya classic scripts.
+// Two-arg form: skhTF(key, fallback) â€” tumikiwa katika blocks ya classic scripts.
 window.skhTF = window.skhTF || skhTF;
 if (typeof globalThis !== 'undefined') globalThis.skhTF = globalThis.skhTF || skhTF;
 
@@ -982,7 +1107,7 @@ skh.activeCheckoutAmount = 0;
 skh.activeBoostItem = null;
 
 // [FIX 2026-09] Usirudishe mode ya seller/agent/admin kutoka localStorage.
-// App inaanza kila mara kwenye Soko la Mnunuzi (buyer) — dashboard inafunguka
+// App inaanza kila mara kwenye Soko la Mnunuzi (buyer) â€” dashboard inafunguka
 // TU wakati mtumiaji ameingia mwenyewe (kupitia switchMode).
 skh.currentMode = 'buyer';
 
@@ -1028,12 +1153,12 @@ skh.serviceDataMap = {
             "Electrical Installation": { filters: ["Type of electrical work", "House size", "Safety inspection needed", "Phase (single/3-phase)"] },
             "Plumbing Services": { filters: ["Problem type", "Water system type", "Materials included", "Urgency level"] },
             "Carpentry & Furniture": { filters: ["Custom design", "Material type", "Size", "Polish / finish"] },
-            "Painting & Finishing": { filters: ["Area size (m²)", "Paint type", "Interior/exterior", "Materials included"] },
+            "Painting & Finishing": { filters: ["Area size (mÂ²)", "Paint type", "Interior/exterior", "Materials included"] },
             "General Repairs": { filters: ["Type of repair", "Urgency level", "Parts required", "Location"] },
             "Welding & Metal Works": { filters: ["Material type", "Design complexity", "Installation needed", "Dimensions"] },
-            "Roofing & Mabati Installation": { filters: ["Roof type", "Area size (m²)", "Material (timber/steel)", "Repair or new"] },
-            "Tiling, Terrazzo & Flooring": { filters: ["Flooring type", "Area size (m²)", "Indoor/outdoor", "Materials included"] },
-            "Gypsum & Ceiling Works": { filters: ["Ceiling design", "Area size (m²)", "Lighting cutouts", "Painting included"] },
+            "Roofing & Mabati Installation": { filters: ["Roof type", "Area size (mÂ²)", "Material (timber/steel)", "Repair or new"] },
+            "Tiling, Terrazzo & Flooring": { filters: ["Flooring type", "Area size (mÂ²)", "Indoor/outdoor", "Materials included"] },
+            "Gypsum & Ceiling Works": { filters: ["Ceiling design", "Area size (mÂ²)", "Lighting cutouts", "Painting included"] },
             "Aluminium, Glass & Windows": { filters: ["Work type (doors/windows/partition)", "Glass thickness", "Number of units", "Frame colour"] },
             "Solar & Inverter Installation": { filters: ["System capacity (kW)", "Roof/ground mount", "Battery backup", "Equipment provided"] },
             "Borehole Drilling & Pumps": { filters: ["Service (survey/drill/flush/pump)", "Region/soil type", "Estimated depth (m)", "Pump type"] },
@@ -1060,7 +1185,7 @@ skh.serviceDataMap = {
             "Carpet, Sofa & Mattress Wash": { filters: ["Item type", "Quantity / seats", "Stain treatment", "Drying method"] },
             "Septic Tank & Drainage Exhaust": { filters: ["Tank size / trips", "Property access", "Location", "Urgency"] },
             "Water Tank & Pool Cleaning": { filters: ["Tank/pool capacity (L)", "Sanitization included", "Location", "Frequency"] },
-            "Post-Construction Cleaning": { filters: ["Building size (m²)", "Debris removal included", "Number of cleaners", "Timeline"] }
+            "Post-Construction Cleaning": { filters: ["Building size (mÂ²)", "Debris removal included", "Number of cleaners", "Timeline"] }
         },
         "Health & Wellness": {
             "Doctor & Clinical Consultation": { filters: ["Specialty", "Visit type (clinic/home/tele)", "Patient age group", "Urgency"] },
@@ -1089,7 +1214,7 @@ skh.serviceDataMap = {
             "Tax Advisory & TRA Filing": { filters: ["Tax type (VAT/PAYE/SDL/Income)", "EFD/VFD setup", "Business type", "Frequency"] },
             "Legal & Advocate Services": { filters: ["Practice area (contracts/land/family/corporate)", "Service (advice/drafting/court)", "Urgency"] },
             "Company Registration (BRELA/TIN)": { filters: ["Entity type (sole/Ltd/NGO)", "Services (name/TIN/license/OSHA)", "Timeline"] },
-            "Architecture & Quantity Surveying": { filters: ["Project type", "Drawing scope (2D/3D/BOQ)", "Plot/floor size (m²)", "Permit support"] },
+            "Architecture & Quantity Surveying": { filters: ["Project type", "Drawing scope (2D/3D/BOQ)", "Plot/floor size (mÂ²)", "Permit support"] },
             "Real Estate & Property Brokerage": { filters: ["Transaction (buy/sell/rent/manage)", "Property type", "Location", "Commission/fee model"] },
             "Clearing & Forwarding (Customs)": { filters: ["Port / border (DSM/Tanga/Namanga)", "Cargo type", "Mode (sea/air/road)", "Container/weight"] },
             "HR, Recruitment & Payroll": { filters: ["Service scope", "Number of roles / staff", "Industry", "Timeline"] },
@@ -1132,11 +1257,11 @@ skh.serviceDataMap = {
             "VIP & Close Protection": { filters: ["Duration", "Location / itinerary", "Number of officers", "Vehicle needed"] }
         },
         "Logistics & Moving": {
-            "House & Office Relocation": { filters: ["Size (rooms / desks)", "From → To area", "Packing & boxes included", "Helpers count"] },
+            "House & Office Relocation": { filters: ["Size (rooms / desks)", "From â†’ To area", "Packing & boxes included", "Helpers count"] },
             "Same-Day Local Courier": { filters: ["Parcel size / weight", "Pickup & dropoff", "Vehicle (boda/van)", "Urgency"] },
             "Warehousing & Storage": { filters: ["Space needed (sqm / pallets)", "Goods type", "Cold/dry storage", "Duration"] },
             "Packaging & Crating": { filters: ["Item type (fragile/export)", "Quantity", "Materials supplied", "Location"] },
-            "Intercity Freight & Consolidation": { filters: ["Route (from → to)", "Weight / volume", "Cargo type", "Insurance needed"] }
+            "Intercity Freight & Consolidation": { filters: ["Route (from â†’ to)", "Weight / volume", "Cargo type", "Insurance needed"] }
         },
         "Event & Entertainment": {
             "Event Planning": { filters: ["Event type", "Guest count", "Location", "Budget range"] },
@@ -1222,7 +1347,7 @@ skh.serviceDataMap = {
         },
         "Writing & Translation": {
             "Languages": { filters: ["Topic", "Word count", "Languages"] },
-            "Swahili ↔ English Translation": { filters: ["Document type", "Word / page count", "Certified / general", "Deadline"] },
+            "Swahili â†” English Translation": { filters: ["Document type", "Word / page count", "Certified / general", "Deadline"] },
             "Copywriting & Sales Pages": { filters: ["Format (ads/web/brochure)", "Language", "Target audience", "Word count"] },
             "CV, Resume & Cover Letters": { filters: ["Career level", "Industry", "LinkedIn optimization", "Turnaround"] },
             "Business Proposals & Grant Writing": { filters: ["Purpose (tender/donor/investor)", "Page count", "Deadline"] },
@@ -1361,7 +1486,7 @@ skh.sysConfig = {
         // Ikiwa Admin ameizima, bar inarudi kwenye matangazo ya kawaida (normal) tu.
         alerts: { active: true },
         //  MFUMO WA MALIPO (Payments): Admin-controlled PER-FEATURE switches.
-        //   KILA ADA ina kitufe chake — hakuna switch ya jumla tena.
+        //   KILA ADA ina kitufe chake â€” hakuna switch ya jumla tena.
         //   true = LAZIMA ULIPE | false (default) = FREE (bure).
         //   - deposit:              TSh 1,300 deposit ya mnada/group-buy/price-drop
         //   - subscription:         ada ya usajili wa duka (mwezi/mwaka)
@@ -1379,19 +1504,19 @@ skh.sysConfig = {
         }
     };
 
-// [FIX 2026-09] MALIPO KIMOJA-KIMOJA (PER-FEATURE) — hakuna switch ya jumla tena.
+// [FIX 2026-09] MALIPO KIMOJA-KIMOJA (PER-FEATURE) â€” hakuna switch ya jumla tena.
 // Kila ada ina kitufe chake kwenye admin dashboard (deposit, subscription, boost,
 // commission, offline_registration, agent_registration).
 //   - paymentGate(feature)  -> je, ada HUSIKA imewashwa?
 //   - paymentsEnabled()     -> (compat) true ikiwa ANGALAU ada moja imewashwa.
 // [MIGRATION] fees.enabled ya zamani (global) bado inaheshimiwa mpaka admin abonyeze
-// toggle mpya yoyote — toggleSys('fees', ...) inaibadilisha kuwa per-feature.
+// toggle mpya yoyote â€” toggleSys('fees', ...) inaibadilisha kuwa per-feature.
 skh.paymentsEnabled = function paymentsEnabled() {
     try {
         const cfg = (window.sysConfig && window.sysConfig.fees) || (skh.sysConfig && skh.sysConfig.fees);
         if (!cfg) return false;
         // [FLIP-FLOP FIX 2026-09-17] Per-feature field IPO = ndiyo authoritative.
-        // Legacy `enabled` ni fallback TU kama hakuna per-feature kamwe — vinginevyo
+        // Legacy `enabled` ni fallback TU kama hakuna per-feature kamwe â€” vinginevyo
         // legacy `fees.enabled=false` ingeraidi haijauza chuma b(lipa sys toggle).
         const keys = ['deposit','subscription','boost','commission','offline_registration','agent_registration'];
         if (keys.some(function (k) { return k in cfg; })) {
@@ -1409,7 +1534,7 @@ skh.paymentGate = function paymentGate(feature) {
         const cfg = (window.sysConfig && window.sysConfig.fees) || (skh.sysConfig && skh.sysConfig.fees);
         if (!cfg) return false;
         // [FLIP-FLOP FIX 2026-09-17] Angalia per-feature KWANZA; legacy `enabled`
-        // inaweza kushika ON/OFF kinyume na badiliko jipya admin alibofanya —
+        // inaweza kushika ON/OFF kinyume na badiliko jipya admin alibofanya â€”
         // hili ndiyo lilikuwa chanzo cha switch "ikarudi OFF baada ya ON".
         if (feature in cfg) return cfg[feature] === true;
         if (typeof cfg.enabled === 'boolean') return cfg.enabled === true; // legacy fallback
@@ -1527,7 +1652,7 @@ skh.activeMarketMode = "all_modes";
 /* [ADMIN 2026-12-11] Admin UI = ID-token custom claims ONLY, exactly like firestore.rules::isAdmin().
  * No administrator e-mail address lives in browser code any more. The owner's address is server-side
  * configuration (SUPER_ADMIN_EMAILS in functions/.env.<project>); the Admin Portal turns it into claims
- * through the audited `adminActivateMyClaims` callable. The UI only decides what to SHOW — every write is
+ * through the audited `adminActivateMyClaims` callable. The UI only decides what to SHOW â€” every write is
  * re-checked by firestore.rules and the admin Cloud Functions. */
 skh.isAdminEmailFallback = function isAdminEmailFallback() { return false; };   // kept for old callers: never grants
 
@@ -1540,8 +1665,8 @@ skh.isAdminUser = function isAdminUser() {
 };
 
 /* [ADMIN 2026-12-11] Lazy server confirmation, called ONLY when an admin feature is opened (zero cost for other
- * users). `adminWhoAmI` applies functions/authz.js — custom claims, or a VERIFIED address listed in the server's
- * SUPER_ADMIN_EMAILS / ADMIN_EMAILS — so an administrator whose token has no claims yet still gets the admin UI
+ * users). `adminWhoAmI` applies functions/authz.js â€” custom claims, or a VERIFIED address listed in the server's
+ * SUPER_ADMIN_EMAILS / ADMIN_EMAILS â€” so an administrator whose token has no claims yet still gets the admin UI
  * without any address in browser code. Display only: every admin action is re-checked by the Cloud Function and by
  * firestore.rules. Cached per uid for the session; a different user never inherits it. */
 skh._serverAdmin = { uid: null, value: false };
@@ -1567,7 +1692,7 @@ skh.applyModeUI = function applyModeUI() {
     const buyerView = document.getElementById('buyerView'); 
     const dashView = document.getElementById('dashboardViews');
     
-    // Funga drawer ya dashboard (sidebar) ikiwa wazi — ili isikwame kwenye simu
+    // Funga drawer ya dashboard (sidebar) ikiwa wazi â€” ili isikwame kwenye simu
     const openSidebar = document.querySelector('.ct-sidebar.active');
     if (openSidebar) openSidebar.classList.remove('active');
     
@@ -1679,7 +1804,7 @@ skh.calculateDynamicPrice = function calculateDynamicPrice() {
     const totalCost = finalPricePerItem * qty;
 
     const pmPriceEl = document.getElementById('pmPrice');
-    // [SHOWCASE 39] Tumia kipimo halisi (kg, lita, pisi, …) cha muuzaji
+    // [SHOWCASE 39] Tumia kipimo halisi (kg, lita, pisi, â€¦) cha muuzaji
     const _unit = (skh.currentOpenProduct && skh.currentOpenProduct.baseUnit) ? String(skh.currentOpenProduct.baseUnit) : 'Pc';
     if(pmPriceEl) pmPriceEl.innerText = `TSh ${finalPricePerItem.toLocaleString()} / ${_unit}`;
 
@@ -1771,7 +1896,7 @@ skh.updateInteractionUI = function updateInteractionUI() {
 // Hapa tunatafuta namba ya Likes iliyo sehemu nyingine (Main Counter)
 const mainLikesDisplay = document.getElementById('pmLikesCount');
 
-// [BUYER ENGAGEMENT] Mfumo mpya (28) hudhibiti vitufe vya Like/Follow —
+// [BUYER ENGAGEMENT] Mfumo mpya (28) hudhibiti vitufe vya Like/Follow â€”
 // usigombane nao. Tunabakisha tu update ya namba za likes/comments/views.
 if(btnLike && !window.skhEngagementState) {
     // 1. Sasisha rangi ya kitufe
@@ -1878,7 +2003,7 @@ skh.listenToChats = function listenToChats(receiverEmail, receiverUid) {
         return;
     }
     // [NEGO DIALOGUE FIX 2026-09] Injini mpya ya chat (34-chat-core, mkusanyiko
-    // `conversations`) inamiliki #chatMessages kwa mazungumzo mapya — pamoja na
+    // `conversations`) inamiliki #chatMessages kwa mazungumzo mapya â€” pamoja na
     // kadi za negotiation zenye vitufe vya upande wa muuzaji. Mzishi wa zamani
     // wa mkusanyiko `chats` USIFUTE mtiririko mpya (ulighushi tatizo la
     // "muuzaji haoni vitufe" baada ya snapshot kuchorwa).
@@ -1898,7 +2023,7 @@ skh.listenToChats = function listenToChats(receiverEmail, receiverUid) {
         snapshot.forEach((doc) => {
             const msg = doc.data();
             if(!msg) return;
-            // Tunachuja meseji zetu na huyu mtu tu — kwa uid (mpya) au email (za zamani)
+            // Tunachuja meseji zetu na huyu mtu tu â€” kwa uid (mpya) au email (za zamani)
             const sUid = msg.senderUid, rUid = msg.receiverUid;
             const sEmail = (msg.sender || '').toLowerCase(), rEmail = (msg.receiver || '').toLowerCase();
             const mineToTheirs = (sUid && rUid) ? (sUid === myUid && rUid === receiverUid)
@@ -1911,7 +2036,7 @@ skh.listenToChats = function listenToChats(receiverEmail, receiverUid) {
                 let displayTxt = skh.skhEscape(rawText); // [PHASE 4.5] XSS-safe
                 msgCount++;
 
-                // Tengeneza Kikadi cha bidhaa ndani ya chat — linki la kwenda kwenye bidhaa/stoo
+                // Tengeneza Kikadi cha bidhaa ndani ya chat â€” linki la kwenda kwenye bidhaa/stoo
                 let productCardHTML = '';
                 if(msg.productId) {
                     const pImg = skh.skhEscape(msg.productImg || (window.SKH_PLACEHOLDER_IMG || ''));
@@ -1920,7 +2045,7 @@ skh.listenToChats = function listenToChats(receiverEmail, receiverUid) {
                     const pCollJs = skh.skhJsEsc(msg.productCollection || '');
                     const pSellerJs = skh.skhJsEsc(msg.sellerUid || msg.ownerUid || '');
                     productCardHTML = `
-                    <div class="chat-product-card" onclick="window.skhOpenChatProduct('${pIdJs}', '${pCollJs}', '${pSellerJs}')"> <img src="${pImg}" onerror="this.onerror=null;this.src=window.SKH_PLACEHOLDER_IMG||'';"> <div class="cpc-info"> <span class="cpc-title">${pTitle}</span> <span class="cpc-link"> Nenda kwenye bidhaa →</span> </div> </div>`;
+                    <div class="chat-product-card" onclick="window.skhOpenChatProduct('${pIdJs}', '${pCollJs}', '${pSellerJs}')"> <img src="${pImg}" onerror="this.onerror=null;this.src=window.SKH_PLACEHOLDER_IMG||'';"> <div class="cpc-info"> <span class="cpc-title">${pTitle}</span> <span class="cpc-link"> Nenda kwenye bidhaa â†’</span> </div> </div>`;
                 }
 
                 if(rawText.startsWith(" Attachment:")) {
@@ -1946,7 +2071,7 @@ skh.listenToChats = function listenToChats(receiverEmail, receiverUid) {
         chatDiv.innerHTML = html; 
         chatDiv.scrollTop = chatDiv.scrollHeight;
     }, (err) => {
-        // [FIX] Error wakati wa kupakia ujumbe — onyesha ujumbe mzuri, usifanye ukurasa ukwame
+        // [FIX] Error wakati wa kupakia ujumbe â€” onyesha ujumbe mzuri, usifanye ukurasa ukwame
         console.error('Chat load error:', err && err.message ? err.message : err);
         chatDiv.innerHTML = '<p style="text-align:center; color:#b91c1c; padding:30px 10px; font-size:13px;">Imeshindwa kupakia meseji. jaribu tena au angalia muunganisho wako.</p>';
     });
@@ -1954,7 +2079,7 @@ skh.listenToChats = function listenToChats(receiverEmail, receiverUid) {
 
 skh.isRecording = false;
 
-// [DUPLICATE FIX 2026-09] skh.updateSliders ya zamani imeondolewa KABISA —
+// [DUPLICATE FIX 2026-09] skh.updateSliders ya zamani imeondolewa KABISA â€”
 // ilikuwa inachanganya boosted na non-boosted (`filter(d=>d.isBoosted).concat(...)`),
 // ikitengeneza kadi MBOJEA (duplicates) kwenye Zinazovuma/Karibu Nawe/Zinazotafutwa.
 // Hakuna aliyekuwa anaiita (dead code), hivyo kuiondoa ni salama.
@@ -1996,7 +2121,7 @@ try {
     skh.__authResolved = true; 
 }
 
-/* [NAV-AUTH 2026-11-14] Mahali palipolindwa (chat, menyu ya akaunti, live…) panaweza kupitisha
+/* [NAV-AUTH 2026-11-14] Mahali palipolindwa (chat, menyu ya akaunti, liveâ€¦) panaweza kupitisha
    `resume`: mtumiaji akiingia, anapelekwa moja kwa moja alipokusudia. Akighairi (anafunga
    fomu ya login bila kuingia), nia inafutwa na anabaki kwenye ukurasa wa umma alipokuwa. */
 skh.__authIntent = null;
@@ -2017,12 +2142,12 @@ skh.__rememberAuthIntent = function (resume) {
 };
 skh.requireAuth = function requireAuth(resume) { 
         if(!skh.currentUser) { 
-            // [AUTO-LOGIN §16] Usizindue login modal bila mpango kabla Firebase
+            // [AUTO-LOGIN Â§16] Usizindue login modal bila mpango kabla Firebase
             // haijamaliza kuponya session iliyohifadhiwa. Subiri resolution;
             // baada yake kumpata null, wito unaofuata utafungua modal.
             if (skh.__authResolved === false) {
                 if (typeof window.skhToast === 'function') {
-                    window.skhToast('Inathibitisha akaunti yako… jaribu tena baada ya sekunde chache.', 'info', 2600);
+                    window.skhToast('Inathibitisha akaunti yakoâ€¦ jaribu tena baada ya sekunde chache.', 'info', 2600);
                 }
                 return false; 
             }
@@ -2040,13 +2165,13 @@ skh.getOptimizedImageUrl = function getOptimizedImageUrl(url) {
     }
 
 // ============================================================
-// [DP-EVERYWHERE] Avatari za watumiaji — zionekane KILA MAHALI
+// [DP-EVERYWHERE] Avatari za watumiaji â€” zionekane KILA MAHALI
 // (chat, inbox, maoni, SokoPay...), si kwenye bidhaa tu.
 // Picha halisi ikiwepo; la sivyo tile ya herufi ya kwanza (SVG,
-// haihitaji mtandao — haivunji kwenye mitandao ya kawaida ya TZ).
+// haihitaji mtandao â€” haivunji kwenye mitandao ya kawaida ya TZ).
 // ============================================================
-/* [DP FIX 2026-11] DP safi: hakuna picha → aikoni ya Mtu/akaunti kwenye
-   rangi za mfumo (#E7F4EE mandhari, #18A982 mtu) — ile buluu (#00509d→#0ea5e9)
+/* [DP FIX 2026-11] DP safi: hakuna picha â†’ aikoni ya Mtu/akaunti kwenye
+   rangi za mfumo (#E7F4EE mandhari, #18A982 mtu) â€” ile buluu (#00509dâ†’#0ea5e9)
    ilikuwa haiko kwenye palette ya SokoHai. Herufi ya kwanza imeachwa kama
    chaguo la akiba tu kwa majina ya vikundi (skhInitialAvatar(name, true)). */
 window.skhInitialAvatar = function(name, asLetter) {
@@ -2101,7 +2226,7 @@ skh.saveData = async function saveData(col, data, opts) {
     opts = opts || {};
     if(!skh.requireAuth()) return null; 
     /* [FIX 2026-09-15] Kinga ya jumla: Firestore hukataa `undefined`.
-       Ondoa funguo zenye undefined kabla ya kuandika — hii inazuia
+       Ondoa funguo zenye undefined kabla ya kuandika â€” hii inazuia
        "Unsupported field value" kwenye KILA fomu ya kupakia. */
     function stripUndefined(obj) {
         if (!obj || typeof obj !== 'object') return obj;
@@ -2124,12 +2249,12 @@ skh.saveData = async function saveData(col, data, opts) {
 
         /* [FIX OWNERSHIP 2026-09-15]
            Mabug mawili yaliyokuwepo hapa:
-           1) `userEmail: offline_xxx@sokohai.com` — EMAIL YA UONGO. Spec §5
+           1) `userEmail: offline_xxx@sokohai.com` â€” EMAIL YA UONGO. Spec Â§5
               inakataza waziwazi. Offline member anaweza kukosa email;
               utambulisho wake wa msingi ni NAMBA YA SIMU.
-           2) `ownerName: managedShop || currentUser.displayName` — ikiwa jina
+           2) `ownerName: managedShop || currentUser.displayName` â€” ikiwa jina
               la duka halijawekwa, jina la WAKALA lilikuwa linakuwa mmiliki.
-              Spec §3/§9/§22: mmiliki ni MWANACHAMA, wakala ni facilitator.
+              Spec Â§3/Â§9/Â§22: mmiliki ni MWANACHAMA, wakala ni facilitator.
 
            Sasa: mmiliki ni mwanachama daima; wakala ni metadata pekee. */
         const ownerIsManaged = !!managedUid;
@@ -2157,9 +2282,9 @@ skh.saveData = async function saveData(col, data, opts) {
             ownerName: ownerIsManaged
                 ? (managedName || managedShop || 'Mwanachama')
                 : (managedShop || skh.currentUser.displayName || (skh.currentUser.email || '').split('@')[0]),
-            // Uhusiano wa wakala — SI umiliki (§13)
+            // Uhusiano wa wakala â€” SI umiliki (Â§13)
             registeredThroughAgentId: ownerIsManaged ? (skh.currentUser.uid || null) : null,
-            /* [FIX 2026-09-15] `undefined` HAIKUBALIKI na Firestore —
+            /* [FIX 2026-09-15] `undefined` HAIKUBALIKI na Firestore â€”
                ilikuwa inatupa "Unsupported field value: undefined" na
                kuzuia KUPAKIA huduma/usafiri/bidhaa kabisa.
                Tumia `null` (inakubalika) badala yake. */
@@ -2187,7 +2312,7 @@ skh.saveData = async function saveData(col, data, opts) {
         let docRef;
         /* [REMEDIATION 2026-11-20] Queueable listings get their document id BEFORE the first write. If the
            network fails after Firestore accepted the write (ambiguous), the outbox retries with the SAME id
-           (setDoc) instead of a new random one — no second copy of the listing. */
+           (setDoc) instead of a new random one â€” no second copy of the listing. */
         if (!opts.clientId && QUEUEABLE[col]) {
             let rnd = '';
             try { const a = new Uint8Array(8); crypto.getRandomValues(a); rnd = Array.from(a, b => (b % 36).toString(36)).join(''); }
@@ -2225,7 +2350,7 @@ skh.saveData = async function saveData(col, data, opts) {
         if (code === 'permission-denied' || /insufficient permissions|not authorized/i.test(msg)) {
             alert('Hauna ruhusa ya kuhifadhi ' + (col === 'products' ? 'bidhaa' : col === 'services' ? 'huduma' : 'taarifa') + ' kwa akaunti hii.\n\n' +
                 'Hakikisha umeingia kwa akaunti yako ya muuzaji na wasifu wako umekamilika.\n' +
-                'Bidhaa yako bado ipo kwenye fomu — haikupotea.');
+                'Bidhaa yako bado ipo kwenye fomu â€” haikupotea.');
         } else if (isNetwork) {
             alert('Mtandao umekatika wakati wa kuhifadhi.\n\nBidhaa yako bado ipo kwenye fomu.\nJaribu tena mtandao ukipatikana.');
         } else {
@@ -2241,12 +2366,12 @@ skh.saveData = async function saveData(col, data, opts) {
    (imepaginwa), kisha legacy owner fields (sellerId/ownerId...) kama best-effort,
    yote yakichanganywa na kuondolewa duplicate kwa doc id (canonical row inashinda).
    Rekodi za mtu mwingine au zenye umiliki unaopingana HAZIONYESHWI kamwe kama za
-   sasa (mergeOwnedListings). READ-ONLY: hakuna migration wala uandikaji hapa —
+   sasa (mergeOwnedListings). READ-ONLY: hakuna migration wala uandikaji hapa â€”
    marekebisho ya kudumu hufanywa na tools/legacy-ownership-reconcile.mjs baada ya
    kuidhinishwa. Kurudisha: { items, failed, legacyFailed, capped }.
    failed=true kunamaanisha canonical query imeshindwa (orodha si ya kweli);
    legacyFailed=true kunamaanisha lookup ya legacy imeshindwa (orodha inaweza
-   kukosa rekodi za zamani) — mwonyeshe mtumiaji ukweli, usifiche. */
+   kukosa rekodi za zamani) â€” mwonyeshe mtumiaji ukweli, usifiche. */
 skh.getOwnedDocs = async function getOwnedDocs(col, uid, opts) {
     opts = opts || {};
     var CO = (typeof globalThis !== 'undefined' && globalThis.SKHCanonicalOwnership) || null;
@@ -2356,7 +2481,7 @@ skh.listenToUnreadNotifications = function listenToUnreadNotifications() {
     }
     function announceNew(docs) {
         // Mlio mwepesi wa ndani ya programu kwa arifa MPYA zisizosomwa
-        // (hupitwa kwenye upakiaji wa kwanza — _notifSeeded hubandika baadae).
+        // (hupitwa kwenye upakiaji wa kwanza â€” _notifSeeded hubandika baadae).
         try {
             const ids = docs.map(d => d.id);
             const prev = skh._notifKnownIds || null;
@@ -2389,7 +2514,7 @@ skh.listenToUnreadNotifications = function listenToUnreadNotifications() {
 
     skh.notifUnsubscribe = skh.onSnapshot(q, paint, function (err) {
         // [RESILIENCE 2026-09] Kama index/rule imekataa, angukia swali la
-        // usawa MOJA (userId) na chuja kisomaji — beji isikose kamwe.
+        // usawa MOJA (userId) na chuja kisomaji â€” beji isikose kamwe.
         console.warn('[notif] listener ya beji imeanguka, fallback:', err && err.code);
         try {
             const q2 = skh.query(skh.collection(skh.db, "notifications"),
@@ -2402,7 +2527,7 @@ skh.listenToUnreadNotifications = function listenToUnreadNotifications() {
 // [PERF 2026-09] Cache fupi (LRU) ya mlisho wa soko. Inazuia kupakua tena
 // kila kitu kila wakati mtumiaji anabadili tab (Home->Bidhaa->Home), kuchuja, au
 // kila auth-state inapobadilika. Inaisha baada ya dakika 2 na inabebwa kwenye
-// kumbukumbu pekee (si disk) — data iko upya kwa kutembelea tena.
+// kumbukumbu pekee (si disk) â€” data iko upya kwa kutembelea tena.
 skh._feedCache = new Map();       // key -> { data, expiresAt }
 skh._feedCacheMax = 24;            // idadi ya juu ya funguo za kuhifadhiwa
 skh._feedCacheTTL = 120000;        // ms (dakika 2)
@@ -2571,13 +2696,13 @@ skh._catalogSearchAugment = async function (base, collectionToFetch, gen, feedGr
             snap.forEach(d => {
                 const it = Object.assign({ id: d.id, collectionName: col }, d.data());
                 if (have[col + '/' + it.id]) return;
-                if (col === 'products' && typeof skh.productEligible === 'function' && !skh.productEligible(it)) return;
-                if (col === 'services' && typeof skh.serviceEligible === 'function' && !skh.serviceEligible(it)) return;   // [PART 4]
+                // [LISTING VISIBILITY 2026-12-25] safu MOJA: bidhaa + huduma + usafiri.
+                if (typeof skh.listingVisible === 'function' && !skh.listingVisible(it)) return;
                 extra.push(it);
             });
         } catch (e) { console.warn('[search] catalogue query', (e && e.code) || e); }
     }
-    // ukurasa mwingine / swali jingine limeshaanza — usichore juu yake
+    // ukurasa mwingine / swali jingine limeshaanza â€” usichore juu yake
     if (!extra.length || gen !== skh._feedGen || paintVersion !== skh._feedPaintVersion || String(skh.searchQuery || '').trim() !== q) return;
     skh._catalogSearchExtra = extra.length;
     skh.renderFeedUI((base || []).concat(extra), feedGrid);
@@ -2616,7 +2741,7 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
     });
     
     // [FIX: bottom nav kupotea] Ukitazama soko (buyer mode), hakikisha upau wa juu,
-    // upau wa chini (bottom nav) na upau wa eneo vinabaki vinaonekana — hata wakati
+    // upau wa chini (bottom nav) na upau wa eneo vinabaki vinaonekana â€” hata wakati
     // wa kuchuja (category/filter), kuchuja haipaswi kuficha bottom nav.
     if (skh.currentMode === 'buyer') {
         const _hdr = document.querySelector('.sticky-top-section');
@@ -2632,7 +2757,7 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
     if (typeof window.skhRenderPersonalizedFeed === 'function') window.skhRenderPersonalizedFeed();
 
     /* [PERF 2026-09-21] Cache KWANZA: tab-rudi / "Onyesha zaidi" isionyeshe
-       skeleton flash wala kusogeza scroll — chora data iliyopo papo hapo.
+       skeleton flash wala kusogeza scroll â€” chora data iliyopo papo hapo.
        (currentFeedCollection tayari imewekwa na updateApp kabla ya hapa.) */
     /* [NAV 2026-11-13] Mbio za tabs: ukibonyeza Home -> Bidhaa -> Huduma haraka,
        majibu ya ombi la zamani (Promise ya 'all' au listener ya collection nyingine)
@@ -2652,7 +2777,7 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
     var __feedGen = skh._feedGen = (skh._feedGen || 0) + 1;
     /* [SEARCH 2026-11-14] Utafutaji wa katalogi NZIMA: kuchora kwanza kilichopo (haraka), kisha
        kuuliza Firestore kwa `searchTokens` (array-contains-any) na kuongeza matangazo ya zamani
-       yanayolingana — si 20–100 za karibuni pekee. */
+       yanayolingana â€” si 20â€“100 za karibuni pekee. */
     const __paint = (arr) => {
         const paintVersion = skh._feedPaintVersion = (skh._feedPaintVersion || 0) + 1;
         skh.renderFeedUI(arr, feedGrid);
@@ -2677,8 +2802,25 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
     } catch (eCache) {}
 
     // [COMMERCE CARDS 2026-09] Skeleton inayolingana na muundo wa kadi (si spinner tu)
+    // [TATIZO 2 - MAREKEBISHO] Kila mara loadMainFeed inafanya `innerHTML = ''` hapo juu,
+    // hivyo skeleton hii huficha kadi ZOTE (hata za jedwali linalofunguka ndani ya sekunde 2).
+    // Kwa mtu hali hii inaonekana kama "skeleton inaendelea" na kadi hazijatokea.
+    // Suluhisho: skeleton ni ya muda tu â€” ikitangaza data isifika, inaondoka yenyewe na
+    // inaacha hali wazi, hivyo haina uwezo wa kuficha kadi zinazokuja.
     feedGrid.innerHTML = Array.from({ length: 6 }, () => `
         <div class="feed-card-box skh-card skh-skeleton-card" aria-hidden="true"> <div class="feed-img-box skh-img skeleton"></div> <div class="feed-info-box skh-body"> <div class="skh-sk skh-sk--chip"></div> <div class="skh-sk skh-sk--line" style="width:88%"></div> <div class="skh-sk skh-sk--line" style="width:58%"></div> <div class="skh-sk skh-sk--line" style="width:68%"></div> </div> </div>`).join('');
+    {
+        const __gen = skh._feedGen;
+        setTimeout(() => {
+            if (skh._feedGen !== __gen) return;                     // tukio jingine limeshaanza
+            if (!document.getElementById('mainFeed')) return;
+            // Ondoa skeleton tu kama bado ndiyo yaliyopo (hakuna kadi bado).
+            const __f = document.getElementById('mainFeed');
+            if (__f.querySelectorAll('.skh-skeleton-card').length && !__f.querySelector('.feed-card-box:not(.skh-skeleton-card)')) {
+                __f.innerHTML = '';
+            }
+        }, 9000);
+    }
     
     if(window.unsubscribeFeed) window.unsubscribeFeed();
 
@@ -2730,11 +2872,11 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
     // Kama ni "ALL" (HOME PAGE)
     if (collectionToFetch === 'all') {
         // [FIX 2026-09: BIDHAA MPYA ZILIPOTEA] orderBy("createdAt","desc") ni index ya
-        // msingi (auto-index) — haihitaji composite index. Hakikisha MPYA zinaonekana juu.
+        // msingi (auto-index) â€” haihitaji composite index. Hakikisha MPYA zinaonekana juu.
         // Kila query ina fallback yake (safeSnap) ili kosa la collection MOJA lisifute
         // Home nzima (mf. drivers bila ruhusa zamani ilikuwa inabomoa Promise.all).
         skh.currentFeedCollection = 'all'; // home = mchanganyiko (bidhaa+huduma+usafiri)
-        // [PERF 2026-09] Cache: ukurasa tayari umepakuliwa ndani ya dakika 2 —
+        // [PERF 2026-09] Cache: ukurasa tayari umepakuliwa ndani ya dakika 2 â€”
         // chora mara moja bila kugusa mtandao tena (kasi + offline-friendly).
         const cacheKey = skh._feedCacheKey('all');
         const cachedResult = readFeedRowsForRefresh(
@@ -2753,7 +2895,7 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
             safeSnap(skh.query(skh.collection(skh.db, 'products'), skh.orderBy('createdAt', 'desc'), skh.limit(100))),
             safeSnap(skh.query(skh.collection(skh.db, 'services'), skh.orderBy('createdAt', 'desc'), skh.limit(30))),
             safeSnap(skh.query(skh.collection(skh.db, 'drivers'), skh.orderBy('createdAt', 'desc'), skh.limit(30)))
-        ]).then(results => {
+        ]).then(async (results) => {
             let combinedData = [];
             const colNames = ['products', 'services', 'drivers'];
             results.forEach((result, index) => {
@@ -2762,36 +2904,117 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
                     combinedData.push({ id: doc.id, collectionName: colNames[index], ...doc.data() });
                 });
             });
-            combinedData = combinedData.filter(skh._feedPersistentEligible);
-            combinedData = sortByCreated(combinedData);
-            const complete = results.every(result => result.snapshot);
-            const serverConfirmed = complete && results.every(result => result.snapshot.metadata && result.snapshot.metadata.fromCache === false);
-            if (serverConfirmed && combinedData.length) skh._feedPersistentSet(cacheKey, combinedData);
-            if (serverConfirmed && !combinedData.length) skh._feedPersistentClearKey(cacheKey);
-            if (results.some(result => result.error) && !combinedData.length) {
-                showFeedError(results.find(result => result.error).error);
+            // Legacy sweep: leta rekodi za zamani bila kuvunja feed ya kawaida.
+            try {
+                if (typeof skh.sweepCacheKey === 'function') {
+                    const _sweepKey = skh.sweepCacheKey('all');
+
+                    if (typeof skh.sweepNeeded !== 'function' || skh.sweepNeeded(_sweepKey, skh._legacySwept)) {
+                        const _sweeps = await Promise.all([
+                            safeSnap(skh.query(skh.collection(skh.db, 'products'), skh.limit(skh.LEGACY_SWEEP_LIMIT || 20))),
+                            safeSnap(skh.query(skh.collection(skh.db, 'services'), skh.limit(skh.LEGACY_SWEEP_LIMIT || 20))),
+                            safeSnap(skh.query(skh.collection(skh.db, 'drivers'), skh.limit(skh.LEGACY_SWEEP_LIMIT || 20)))
+                        ]);
+
+                        const _legacyNames = ['products', 'services', 'drivers'];
+                        let legacyRows = [];
+
+                        _sweeps.forEach((result, index) => {
+                            if (!result || !result.snapshot) return;
+
+                            result.snapshot.forEach(doc => {
+                                legacyRows.push({
+                                    id: doc.id,
+                                    collectionName: _legacyNames[index],
+                                    ...doc.data()
+                                });
+                            });
+                        });
+
+                        const _sweepComplete = _sweeps.every(result =>
+                            result && result.snapshot
+                        );
+
+                        if (_sweepComplete && typeof skh.markSwept === 'function') {
+                            skh.markSwept(_sweepKey, skh._legacySwept);
+                        }
+
+                        legacyRows = legacyRows.filter(d =>
+                            d && typeof skh.isLegacyRecord === 'function' && skh.isLegacyRecord(d)
+                        );
+
+                        if (legacyRows.length && typeof skh.mergeLegacyRecords === 'function') {
+                            combinedData = skh.mergeLegacyRecords(combinedData, legacyRows, { legacyOnly: true });
+                        }
+                    }
+                }
+            } catch (e) {
+                // Legacy sweep ni nyongeza; kosa lake halivunji Home.
+            }
+
+            // Ondoa rekodi zisizostahili kuonekana kwenye feed.
+            combinedData = combinedData.filter(d =>
+                d &&
+                (typeof skh._feedPersistentEligible !== 'function' || skh._feedPersistentEligible(d)) &&
+                (typeof skh.listingVisible !== 'function' || skh.listingVisible(d))
+            );
+
+            combinedData = (typeof skh.sortByCreatedSafe === 'function') ? skh.sortByCreatedSafe(combinedData) : sortByCreated(combinedData);
+
+            const complete = results.every(result => result && result.snapshot);
+            const serverConfirmed = complete && results.every(result =>
+                result.snapshot.metadata && result.snapshot.metadata.fromCache === false
+            );
+
+            if (serverConfirmed && combinedData.length) {
+                skh._feedPersistentSet(cacheKey, combinedData);
+            }
+
+            if (serverConfirmed && !combinedData.length) {
+                skh._feedPersistentClearKey(cacheKey);
+            }
+
+            if (results.some(result => result && result.error) && !combinedData.length) {
+                showFeedError(results.find(result => result && result.error).error);
                 return;
             }
+
             if (!serverConfirmed && !combinedData.length) {
                 showFeedError('Server has not confirmed a marketplace response.');
                 return;
             }
+
             let visibleData = combinedData;
+
             if (!serverConfirmed && cached && cached.length) {
                 const merged = new Map();
-                combinedData.forEach(row => merged.set(`${row.collectionName}/${row.id}`, row));
+
+                combinedData.forEach(row => {
+                    merged.set(`${row.collectionName}/${row.id}`, row);
+                });
+
                 cached.forEach(row => {
                     const key = `${row.collectionName}/${row.id}`;
                     if (!merged.has(key)) merged.set(key, row);
                 });
-                visibleData = sortByCreated(Array.from(merged.values()));
+
+                visibleData = typeof skh.sortByCreatedSafe === 'function'
+                    ? skh.sortByCreatedSafe(Array.from(merged.values()))
+                    : sortByCreated(Array.from(merged.values()));
             }
+
             skh._feedCacheSet(cacheKey, visibleData);
+
             if (__feedGen !== skh._feedGen || skh._feedShownKey !== cacheKey) return;
+
             skh.cachedItems = visibleData;
             __paint(visibleData);
-            if (!serverConfirmed) showFeedNotice('Soko limeonyesha data ya kifaa; bado linasubiri uthibitisho wa seva.');
-            else if (results.some(result => result.error)) showFeedNotice('Baadhi ya sehemu hazijapakiwa. Jaribu tena ukiwa na mtandao.');
+
+            if (!serverConfirmed) {
+                showFeedNotice('Soko limeonyesha data ya kifaa; bado linasubiri uthibitisho wa seva.');
+            } else if (results.some(result => result && result.error)) {
+                showFeedNotice('Baadhi ya sehemu hazijapakiwa. Jaribu tena ukiwa na mtandao.');
+            }
         }).catch((err) => {
             showFeedError((err && err.message) ? err.message : 'Angalia muunganisho wa mtandao.');
         });
@@ -2801,73 +3024,78 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
     const cacheKey = skh._feedCacheKey(collectionToFetch);
     const cached = skh._feedCacheGet(cacheKey);
 
-let qNormal;
-    const currentActiveMode = skh.activeMarketMode; 
+let qNormal, qLegacy;
+    const currentActiveMode = skh.activeMarketMode;
 
-    // [FIX 2026-09: VICHUJIO VYA TAB VILIVOVUNJIKA]
-    // 1) "saleMode" ni ya BIDHAA pekee — huduma/usafiri hawana sehemu hiyo, hivyo
-    //    kichujio hicho kilikuwa kinafuta orodha nzima ya Huduma/Usafirishaji.
-    // 2) orderBy + vichujio hutumia index zilizopo; kila ukurasa una limit ya 20
-    //    na cursor ili rekodi za zamani zifikiwe bila kuvuta collection nzima.
-    const isModeFilter = (currentActiveMode && currentActiveMode !== "all_modes" && collectionToFetch === 'products');
-    const isCategoryFilter = (!isModeFilter && skh.activeCategory && skh.activeCategory !== "Zote" && skh.activeCategory !== "");
-
-    if (isModeFilter) {
-        // 1. Kama amebonyeza tab ya "Mnada", toa bidhaa za mode hiyo tu.
-        // [LIVE-FIX 2026-09] Ongeza orderBy+limit — bila hivyo listener ilikuwa
-        // inavuta bidhaa ZOTE za mode (unbounded) kwa kila mtumiaji (ghali kwa
-        // watumiaji wengi). Index tayari ipo (products saleMode+createdAt DESC).
-        qNormal = skh.query(skh.collection(skh.db, collectionToFetch), 
-                  skh.where("saleMode", "==", currentActiveMode),
-                  skh.orderBy("createdAt", "desc"));
-    } 
-    else if (collectionToFetch === 'drivers') {
-        // USAFIRI: haina `category` wala `saleMode` — "kategoria" yake ni aina ya
-        // huduma (Passenger/Product/Cargo/Emergency) iliyohifadhiwa kwenye
-        // `supportedServices` (array). Kama hakuna kichujio cha sehemu, chukua MPYA.
-        if (skh.activeDeliverySection && skh.activeDeliverySection !== 'all') {
-            // [LIVE-FIX 2026-09] orderBy+limit (index: drivers supportedServices+createdAt DESC).
-            qNormal = skh.query(skh.collection(skh.db, collectionToFetch),
-                      skh.where("supportedServices", "array-contains", skh.activeDeliverySection),
-                      skh.orderBy("createdAt", "desc"));
-        } else {
-            qNormal = skh.query(skh.collection(skh.db, collectionToFetch), 
-                      skh.orderBy("createdAt", "desc"));
-        }
-    }
-    else if (isCategoryFilter) {
-        // 2. Kama yupo kwenye "Vyote" lakini amechagua Category (mf: Simu).
-        // [LIVE-FIX 2026-09] orderBy+limit — index tayari ipo
-        // (products category+createdAt DESC).
-        // [REMEDIATION R4] canonical id + its reviewed legacy labels (one identity).
-        const _cv = (collectionToFetch === 'products') ? categoryFilterValues(skh.activeCategory).values : [skh.activeCategory];
-        qNormal = skh.query(skh.collection(skh.db, collectionToFetch), 
-                  _cv.length > 1 ? skh.where("category", "in", _cv) : skh.where("category", "==", skh.activeCategory),
-                  skh.orderBy("createdAt", "desc"));
-    } 
-    else {
-        // 3. Kama hajaweka filter yoyote, onyesha MPYA kwanza — orderBy createdAt
-        //    ni index ya msingi ambayo Firestore inajitengenezea yenyewe.
-        qNormal = skh.query(skh.collection(skh.db, collectionToFetch), 
-                  skh.orderBy("createdAt", "desc"));
-    }
+    // [LEGACY DATA 2026-12-25] MPANGO MOJA kwa vichujio vyote, kutoka moduli safi
+    // inayoweza kupimwa (shared/feed-query-core.mjs). Inaiga SHERIA ZILE ZILE za
+    // zamani kwa mpangilio ule ule wa kipaumbele:
+    //   1) saleMode (BIDHAA pekee)  2) supportedServices (USAFIRI pekee)
+    //   3) category (id + lebo za zamani zilizokaguliwa)  4) hakuna where
+    // Tofauti MOJA: sasa tunatengeneza query MBILI kutoka mpango ule ule â€”
+    //   qNormal : yenye orderBy("createdAt","desc")  -> mpya kwanza, index zilizopo.
+    //   qLegacy : BILA orderBy                        -> inairudisha pia rekodi
+    //             zisizo na `createdAt` (ambazo qNormal huziacha NJE).
+    const _plan = skh.feedFilterPlan({
+        collection: collectionToFetch,
+        activeMarketMode: currentActiveMode,
+        activeCategory: skh.activeCategory,
+        activeDeliverySection: skh.activeDeliverySection,
+        categoryValues: (collectionToFetch === 'products' && skh.activeCategory)
+            ? categoryFilterValues(skh.activeCategory).values : null
+    });
+    // [FIX 2026-09] limit HAITUMIKI hapa: ukurasa wa kwanza hupewa limit(20)
+    // wakati wa kuunda listener, na kurasa zinazofuata hutumia cursor.
+    const _buildQuery = (ordered, limit) => {
+        const parts = [skh.collection(skh.db, collectionToFetch)];
+        (_plan.wheres || []).forEach(w => parts.push(skh.where(w.field, w.op, w.value)));
+        if (ordered) parts.push(skh.orderBy('createdAt', 'desc'));
+        if (limit) parts.push(skh.limit(limit));
+        return skh.query(...parts);
+    };
+    qNormal = _buildQuery(true, null);
+    // Bila `orderBy` Firestore haitoi index composite â€” single-field index ya
+    // kiotomatiki inatosha. Hii ndiyo sababu sweep hii haihitaji deploy ya index.
+    qLegacy = _buildQuery(false, skh.LEGACY_SWEEP_LIMIT || 20);
 
     // The first page remains live; later pages are fetched once via cursor.
     // A first-page update resets the cursor chain, so deletes/moves cannot
     // silently create gaps. Each read is at most 20 documents.
     const state = skh._tabFeed = { key: __tabKey, active: true, renderLimit: skh.currentLimit,
-        docs: [], cursor: null, hasMore: false, loading: false, version: 0, error: false };
+        docs: [], cursor: null, hasMore: false, loading: false, version: 0, error: false,
+        // [LEGACY DATA 2026-12-25] rekodi za zamani zilizopatikana kwa sweep
+        // isiyo na orderBy (qNormal haiwezi kuzirejesha).
+        legacy: [] };
     const active = () => state.active && skh._tabFeed === state && __feedGen === skh._feedGen && skh.currentFeedCollection === collectionToFetch;
     const rowsFromState = () => {
-        let rows = state.docs.map(doc => ({ id: doc.id, collectionName: collectionToFetch, ...doc.data() }));
-        if (collectionToFetch === 'products') rows = rows.filter(skh.productEligible);
-        if (collectionToFetch === 'services') rows = rows.filter(skh.serviceEligible);
-        return sortByCreated(rows);
+        let rows = state.docs.map(doc => ({
+            id: doc.id,
+            collectionName: collectionToFetch,
+            ...doc.data()
+        }));
+
+        if (collectionToFetch === 'products' && typeof skh.productEligible === 'function') {
+            rows = rows.filter(skh.productEligible);
+        }
+        if (collectionToFetch === 'services' && typeof skh.serviceEligible === 'function') {
+            rows = rows.filter(skh.serviceEligible);
+        }
+
+        rows = rows.filter(d =>
+            typeof skh.listingVisible !== 'function' || skh.listingVisible(d)
+        );
+
+        if (state.legacy.length && typeof skh.mergeLegacyRecords === 'function') {
+            rows = skh.mergeLegacyRecords(rows, state.legacy, { legacyOnly: true });
+        } else {
+            rows = (typeof skh.sortByCreatedSafe === 'function') ? skh.sortByCreatedSafe(rows) : sortByCreated(rows);
+        }
+
+        return rows;
     };
+
     const paint = () => {
-        if (!active()) return;
         const rows = rowsFromState();
-        skh.cachedItems = rows;
         __paint(rows);
     };
     state.more = async () => {
@@ -2931,6 +3159,77 @@ let qNormal;
         state.hasMore = false;
         showFeedError((err && err.message) ? err.message : 'Angalia muunganisho wa mtandao.');
     });
+
+    // [LEGACY DATA 2026-12-25] SWEEP kwa kila tab kwa kila sesheni.
+    // Inatumia qLegacy (bila orderBy) ili kupata rekodi zisizo na `createdAt`.
+    // Kosa lake HALIVUNJI feed â€” ni nyongeza ya kuona, si sharti la kupakia.
+    //
+    // [LEGACY PAGINATION 2026-12-26] Awali hii ilikuwa SWALI MOJA tu na
+    // `limit(20)` â€” bila `startAfter` wala kurudisha. Hivyo `LEGACY_SWEEP_LIMIT`
+    // ilikuwa KIKOMO HALISI: rekodi ya 21 na zaidi haikuonekana, hata kama
+    // ilikuwa ipo kwenye Firestore. Sasa inasoma kurasa kadhaa kwa
+    // `startAfter(lastDoc)`, hadi ukurasa mdogo kuliko kikomo AU kikomo cha
+    // kurasa (`LEGACY_SWEEP_MAX_PAGES`) kinafikiwa. Kikomo hiki ni ya KUKOMA â€”
+    // kuorodhesha KILA rekodi bado kunahitaji backfill ya `createdAt`.
+    (function legacySweep() {
+        try {
+            if (!qLegacy || typeof skh.getDocs !== 'function') return;
+            const sweepKey = skh.sweepCacheKey(collectionToFetch, {
+                category: skh.activeCategory, mode: currentActiveMode,
+                section: skh.activeDeliverySection });
+            if (typeof skh.sweepNeeded === 'function'
+                && !skh.sweepNeeded(sweepKey, skh._legacySwept)) return;
+
+            const legacyPage = (after) => {
+                const parts = [skh.collection(skh.db, collectionToFetch)];
+                (_plan.wheres || []).forEach(w => parts.push(skh.where(w.field, w.op, w.value)));
+                if (after && typeof skh.startAfter === 'function') parts.push(skh.startAfter(after));
+                parts.push(skh.limit(skh.LEGACY_SWEEP_LIMIT || 20));
+                return skh.query(...parts);
+            };
+
+            const rows = [];
+            const seen = {};
+            let cursor = null;
+            let page = 0;
+
+            const collect = (snap) => {
+                let n = 0;
+                (snap && snap.forEach ? snap : { forEach() {} }).forEach((doc) => {
+                    n++;
+                    cursor = doc;
+                    const d = { id: doc.id, collectionName: collectionToFetch, ...doc.data() };
+                    if (typeof skh.listingVisible === 'function' && !skh.listingVisible(d)) return;
+                    if (!skh.isLegacyRecord(d)) return;   // kisasa tayari kipo kwenye qNormal
+                    const k = collectionToFetch + '/' + doc.id;
+                    if (seen[k]) return;
+                    seen[k] = 1;
+                    rows.push(d);
+                });
+                return n;
+            };
+
+            const next = () => {
+                skh.getDocs(legacyPage(cursor)).then((snap) => {
+                    if (!active()) return;
+                    const n = collect(snap);
+                    if (typeof skh.shouldSweepMore === 'function'
+                        && skh.shouldSweepMore(n, page, {
+                            limit: skh.LEGACY_SWEEP_LIMIT || 20,
+                            maxPages: skh.LEGACY_SWEEP_MAX_PAGES || 5 })) {
+                        page++;
+                        next();
+                        return;
+                    }
+                    if (skh.markSwept) skh.markSwept(sweepKey, skh._legacySwept);
+                    if (!rows.length) return;
+                    state.legacy = rows;
+                    paint();
+                }).catch(() => { /* sweep ni nyongeza; kosa lake halionyeshi kosa kwa mtumiaji */ });
+            };
+            next();
+        } catch (e) { /* kamwe usibomoa feed kwa sababu ya sweep */ }
+    })();
 }
 
 installMarketplaceNetworkRecovery(window, {
@@ -2953,20 +3252,20 @@ installMarketplaceNetworkRecovery(window, {
 // skhCardToggle, openProduct, openSellerProfile, SKH_PLACEHOLDER_IMG.
 // ============================================================
 
-// Ikoni ndogo ya SVG (stroke) — maktaba iliyopo ya 18-icons.js
+// Ikoni ndogo ya SVG (stroke) â€” maktaba iliyopo ya 18-icons.js
 var skhTF = (typeof window !== 'undefined' && window.skhTF) || (typeof skhTF !== 'undefined' ? skhTF : function (k, fb) { return fb; });
 skh.cardIcon = function cardIcon(name, size) {
     return (window.skhNavIcon ? window.skhNavIcon(name, size) : '');
 };
 
-// [SOKOHAI BRAND LOGO] Cart logo (kama image ya mtumiaji) — itumika sehemu zote
+// [SOKOHAI BRAND LOGO] Cart logo (kama image ya mtumiaji) â€” itumika sehemu zote
 // za dashboard na UI ili muonekano wawe sawa kama kweny browser.
 skh.skohaiLogo = function skohaiLogo(size) {
     var s = Math.max(12, Math.min(256, Number(size) || 32));
     return '<img src="assets/img/sokohai-cart-mark-192.webp" width="' + s + '" height="' + s + '" alt="SokoHai" style="object-fit:contain">';
 };
 
-// [PostActions] Like + Save — zinatumia skhCardToggle iliyopo (bila nakala)
+// [PostActions] Like + Save â€” zinatumia skhCardToggle iliyopo (bila nakala)
 skh.cardEngage = function cardEngage(data, colName) {
     if (window.skhCardIndex) {
         window.skhCardIndex[data.id] = {
@@ -2998,13 +3297,13 @@ skh.cardImage = function cardImage(data, overlayHTML, extraClass) {
     </div>`;
 };
 
-// [VerificationBadge] Tiki ya kijani — IKIWA imethibitishwa KWELI tu
+// [VerificationBadge] Tiki ya kijani â€” IKIWA imethibitishwa KWELI tu
 /* [REMEDIATION 2026-11 R9] Four distinct trust badges; each comes only from the
    server (adminSetTrustBadge / adminSetVerification) and they are never mixed:
-     account            → seller/business account verified (userCards.trust.account)
-     supplier           → verified supplier (userCards.trust.supplier)
-     product_inspection → this listing was inspected (products.trust.product_inspection)
-     transaction        → this order completed and was verified (orders.trust.transaction)
+     account            â†’ seller/business account verified (userCards.trust.account)
+     supplier           â†’ verified supplier (userCards.trust.supplier)
+     product_inspection â†’ this listing was inspected (products.trust.product_inspection)
+     transaction        â†’ this order completed and was verified (orders.trust.transaction)
    Legacy product flags (verified / ownerVerified / verificationStatus) were
    self-settable before the rules fix and are NOT shown as trust any more. */
 skh.TRUST_LABELS = { account: 'Akaunti imethibitishwa', supplier: 'Supplier aliyethibitishwa',
@@ -3033,9 +3332,9 @@ skh.sellerTrustChips = function sellerTrustChips(card) {
     return out.join('');
 };
 
-// [RatingDisplay] Nyota + wastani (+ idadi ya mapokezi) + mauzo — ikiwa ipo tu
+// [RatingDisplay] Nyota + wastani (+ idadi ya mapokezi) + mauzo â€” ikiwa ipo tu
 // (hatubandiki). [AUDIT 2026-09-16] Muonekano mmoja kwa BIDHAA/HUDUMA/USAFIRI:
-// spec: ⭐rating (+ idadi ya comment) · Imeuzwa X. Taarifa zote ni za DB tu.
+// spec: â­rating (+ idadi ya comment) Â· Imeuzwa X. Taarifa zote ni za DB tu.
 skh.cardRating = function cardRating(data) {
     const bits = [];
     const summary = skh.psRatingDisplay ? skh.psRatingDisplay(data) : { avg: Number(data.rating), count: Number(data.reviewCount || data.totalReviews || data.ratingCount) || 0 };
@@ -3052,8 +3351,8 @@ skh.cardRating = function cardRating(data) {
     return `<span class="skh-rating">${bits.join('')}</span>`;
 };
 
-// [OWNER CARD STYLE 2026-11-20] Tathmini ndogo ya kadi (kulia mwa bei): ⭐ wastani HALISI tu.
-// Hakuna "Bado tathmini" wala mauzo mbele ya kadi — taarifa hizo ziko ndani ya ukurasa wa tangazo.
+// [OWNER CARD STYLE 2026-11-20] Tathmini ndogo ya kadi (kulia mwa bei): â­ wastani HALISI tu.
+// Hakuna "Bado tathmini" wala mauzo mbele ya kadi â€” taarifa hizo ziko ndani ya ukurasa wa tangazo.
 skh.cardRatingCompact = function cardRatingCompact(data) {
     const summary = skh.psRatingDisplay ? skh.psRatingDisplay(data) : { avg: Number(data && data.rating) };
     const r = summary && Number(summary.avg);
@@ -3061,7 +3360,7 @@ skh.cardRatingCompact = function cardRatingCompact(data) {
     return '<span class="skh-rating skh-rating--card" title="Tathmini ' + r.toFixed(1) + ' kati ya 5">' + skh.cardIcon('star', 12) + '<b>' + r.toFixed(1) + '</b></span>';
 };
 
-// [LocationDisplay] Eneo — bidhaa/huduma: location; usafiri: njia
+// [LocationDisplay] Eneo â€” bidhaa/huduma: location; usafiri: njia
 skh.cardLocation = function cardLocation(data, colName) {
     let loc = data.location || data.region || '';
     if (!loc && colName === 'drivers') {
@@ -3076,7 +3375,11 @@ skh.cardLocation = function cardLocation(data, colName) {
 skh.cardSeller = function cardSeller(data) {
     const name = data.ownerName || data.driverName || data.fullName || data.storeName || '';
     if (!name) return '';
-    const uid = data.userId || data.sellerId || '';
+    // [IDENTITY UNIFICATION 2026-12-25] ONE owner resolver (shared/identity-core.mjs),
+    // aligned with firestore.rules ownsProduct/ownsByField (userId first). Every
+    // surface used to pick its own order, so one listing could open a different
+    // seller profile depending on which card you tapped.
+    const uid = skh.resolveOwnerId(data);
     const avatar = (typeof window.skhUserAvatar === 'function')
         ? window.skhUserAvatar(data.ownerPhotoURL || data.ownerAvatar || data.ownerLogo || null, name, 22) : '';
     const onClick = uid ? `onclick="event.stopPropagation(); if(window.openSellerProfile){window.openSellerProfile('${skh.skhJsEsc(uid)}','${skh.skhJsEsc(name)}');}"` : '';
@@ -3084,19 +3387,19 @@ skh.cardSeller = function cardSeller(data) {
     return `<div class="skh-seller" ${onClick} ${a11y}>${avatar}<span class="skh-seller-name">${skh.skhEscape(name)}</span>${skh.cardVerified(data, colName)}</div>`;
 };
 
-// [ProtectionBadge] Ulinzi wa miamala (escrow) — kwa usiri
+// [ProtectionBadge] Ulinzi wa miamala (escrow) â€” kwa usiri
 skh.cardProtection = function cardProtection() {
     return '<span class="skh-protect"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="11" height="11" style="vertical-align:middle;" aria-hidden="true"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg> Imelindwa</span>';
 };
 
-// [PostMetrics] Mara iliyotazamwa — ikiwa ina maana tu
+// [PostMetrics] Mara iliyotazamwa â€” ikiwa ina maana tu
 skh.cardMetrics = function cardMetrics(data) {
     const views = Number(data.views || 0);
     if (!views) return '';
     return `<span class="skh-views">${skh.cardIcon('search', 11)} ${views.toLocaleString()}</span>`;
 };
 
-// [PostCTA] Lebo ya kitendo — kitendo chenyewe ni openProduct (kadi yote)
+// [PostCTA] Lebo ya kitendo â€” kitendo chenyewe ni openProduct (kadi yote)
 skh.cardCtaLabel = function cardCtaLabel(colName) {
     if (colName === 'services') return 'Tazama Huduma';
     if (colName === 'drivers') return 'Tazama Safari';
@@ -3104,7 +3407,7 @@ skh.cardCtaLabel = function cardCtaLabel(colName) {
 };
 
 // [Availability] Zipo (kijani) / zimebaki chache (kahawia) / zimeisha (nyekundu)
-// — INAONYESHWA IKIWA IMEJULIKANA TU (hatubandiki uwepo wa bidhaa).
+// â€” INAONYESHWA IKIWA IMEJULIKANA TU (hatubandiki uwepo wa bidhaa).
 skh.cardAvail = function cardAvail(data, colName) {
     if (colName === 'products') {
         const stock = skh.stockNumber(data);   // [PART 3] '' / null = haijulikani, si 0
@@ -3124,20 +3427,20 @@ skh.cardAvail = function cardAvail(data, colName) {
     return '';
 };
 
-// [Mode badge] Mnada / Bei inashuka / Group Buy — za pekee pekee
+// [Mode badge] Mnada / Bei inashuka / Group Buy â€” za pekee pekee
 skh.cardModeBadge = function cardModeBadge(data) {
     if (data.saleMode === 'auction') return `<span class="skh-badge skh-badge--auction">${skh.cardIcon('trophy', 10)} ${skhTF('card_badge_auction', 'Live Mnada')}</span>`;
     if (data.saleMode === 'price_drop') return `<span class="skh-badge skh-badge--drop">${skh.cardIcon('refresh', 10)} ${skhTF('card_badge_drop', 'Bei Inashuka')}</span>`;
     if (data.saleMode === 'group_buy') return `<span class="skh-badge skh-badge--group">${skh.cardIcon('users', 10)} Group Buy</span>`;
-    // [§21] Wholesale ina badge yake yenyewe — inawezekana kupatikana
+    // [Â§21] Wholesale ina badge yake yenyewe â€” inawezekana kupatikana
     // kutoka modeData.minQty/tiers (halisi, si placeholder).
     if (data.saleMode === 'wholesale') return `<span class="skh-badge skh-badge--wholesale">${skh.cardIcon('package', 10)} ${skhTF('card_badge_wholesale', 'Jumla')}</span>`;
     return '';
 };
 
-/* [§6/§8/§13/§17/§21 CARD SIGNAL LINE] Mstari mmoja chini ya bei —
+/* [Â§6/Â§8/Â§13/Â§17/Â§21 CARD SIGNAL LINE] Mstari mmoja chini ya bei â€”
  * namba HALISI toka modeData (zabuni/wamejiunga/bei hai/halalizima),
- * si maelezo ya staili. Habaed, kwa teaser (§44 — uongoza kwa undani
+ * si maelezo ya staili. Habaed, kwa teaser (Â§44 â€” uongoza kwa undani
  * utakao kusoma Product Details). */
 skh.cardModeSignalLine = function cardModeSignalLine(data) {
     try {
@@ -3145,22 +3448,22 @@ skh.cardModeSignalLine = function cardModeSignalLine(data) {
         const c = window.skhModesCompute(data);
         if (c.mode === 'auction') {
             const t = c.auction.ended ? skhTF('card_auction_ended', 'Mnada umefungwa') : skhTF('card_auction_live', 'Mnada live');
-            return `<div class="skh-mode-line skh-mode-line--auction">${skh.cardIcon('trophy', 10)} ${skhTF('card_bid', 'Dau')}: TSh ${Number(c.auction.currentBid).toLocaleString()} · ${c.auction.totalBids.toLocaleString()} ${skhTF('card_bids', 'zabuni')} · ${t}</div>`;
+            return `<div class="skh-mode-line skh-mode-line--auction">${skh.cardIcon('trophy', 10)} ${skhTF('card_bid', 'Dau')}: TSh ${Number(c.auction.currentBid).toLocaleString()} Â· ${c.auction.totalBids.toLocaleString()} ${skhTF('card_bids', 'zabuni')} Â· ${t}</div>`;
         }
         if (c.mode === 'group_buy') {
-            const s = (c.group.status === 'successful' ? '🎉 ' + skhTF('card_group_success', 'kundi limekamilika') : (c.group.status === 'failed' ? skhTF('card_group_failed', 'deal imekwisha') : skhTF('card_group_active', 'inavyuma')));
-            return `<div class="skh-mode-line skh-mode-line--group">${skh.cardIcon('users', 10)} ${c.group.joined}/${c.group.target} ${skhTF('card_joined', 'wamejiunga')} · TSh ${c.group.price.toLocaleString()} · ${s}</div>`;
+            const s = (c.group.status === 'successful' ? 'ðŸŽ‰ ' + skhTF('card_group_success', 'kundi limekamilika') : (c.group.status === 'failed' ? skhTF('card_group_failed', 'deal imekwisha') : skhTF('card_group_active', 'inavyuma')));
+            return `<div class="skh-mode-line skh-mode-line--group">${skh.cardIcon('users', 10)} ${c.group.joined}/${c.group.target} ${skhTF('card_joined', 'wamejiunga')} Â· TSh ${c.group.price.toLocaleString()} Â· ${s}</div>`;
         }
         if (c.mode === 'price_drop') {
             const baseN = Number(data.price) || 0;
             const curN = c.drop.currentPrice;
             const pct = baseN > 0 ? Math.max(0, Math.round((1 - curN / baseN) * 100)) : 0;
-            return `<div class="skh-mode-line skh-mode-line--drop">${skh.cardIcon('refresh', 10)} TSh ${baseN.toLocaleString()} → <b>TSh ${curN.toLocaleString()}</b>${pct > 0 ? ' · −' + pct + '%' : ''}</div>`;
+            return `<div class="skh-mode-line skh-mode-line--drop">${skh.cardIcon('refresh', 10)} TSh ${baseN.toLocaleString()} â†’ <b>TSh ${curN.toLocaleString()}</b>${pct > 0 ? ' Â· âˆ’' + pct + '%' : ''}</div>`;
         }
         if (c.mode === 'wholesale') {
             return `<div class="skh-mode-line skh-mode-line--wholesale">${skh.cardIcon('package', 10)} ${skhTF('card_wholesale_from', 'Jumla kuanzia')} TSh ${Number(c.wholesale.lowest).toLocaleString()}</div>`;
         }
-    } catch (e) { /* kadi ibaki teaser — line ikipuuzwa kadi haipaswi kuvunja */ }
+    } catch (e) { /* kadi ibaki teaser â€” line ikipuuzwa kadi haipaswi kuvunja */ }
     return '';
 };
 
@@ -3171,10 +3474,10 @@ skh.cardTypeBadge = function cardTypeBadge(colName) {
     return '';
 };
 
-// [CategoryBadge] Badge ya kijani juu-kushoto mwa picha — anaisimia kategori (mf. Kilimo, IT & Tech, Taxi)
+// [CategoryBadge] Badge ya kijani juu-kushoto mwa picha â€” anaisimia kategori (mf. Kilimo, IT & Tech, Taxi)
 /* [OWNER CARD STYLE 2026-11-20] Kibandiko cha kategoria juu-kushoto mwa picha: JINA la kategoria
    (kamwe si code kama "CAT-09"). Uthibitisho unaonyeshwa kando na kibandiko "Imethibitishwa"
-   (cardVerifiedPill) chini-kulia — ni wa kweli tu (listingTrust, kutoka server). */
+   (cardVerifiedPill) chini-kulia â€” ni wa kweli tu (listingTrust, kutoka server). */
 skh.cardCategoryName = function cardCategoryName(data) {
     const raw = data && (data.category || data.subCategory || data.serviceCategory || '');
     if (!raw) return { short: '', full: '' };
@@ -3202,7 +3505,7 @@ skh.cardTransportBadge = function cardTransportBadge(data) {
     return '<span class="skh-badge skh-badge--transport"' + title + '>' + mark + skh.skhEscape(kind) + '</span>';
 };
 
-// [HeartIcon] Ikoni ya moya juu-kulia mwa picha — kuwega/ kuondoa like
+// [HeartIcon] Ikoni ya moya juu-kulia mwa picha â€” kuwega/ kuondoa like
 skh.cardHeartIcon = function cardHeartIcon(data, colName) {
     if (!data || !data.id) return '';
     const id = skh.skhJsEsc(data.id);
@@ -3211,7 +3514,7 @@ skh.cardHeartIcon = function cardHeartIcon(data, colName) {
     if (window.skhCardIndex) window.skhCardIndex[data.id] = {
         id: data.id, collectionName, title: data.title || data.name || '',
         image: data.image || data.photo || '', price: data.price || 0,
-        userId: data.userId || data.sellerId || '', ownerName: data.ownerName || data.driverName || data.fullName || data.storeName || ''
+        userId: skh.resolveOwnerId(data), ownerName: data.ownerName || data.driverName || data.fullName || data.storeName || ''
     };
     const key = collectionName + '__' + data.id;
     const liked = !!((((window.skhEngagementState || {}).liked || {})[key]));
@@ -3226,7 +3529,7 @@ skh.cardHeartIcon = function cardHeartIcon(data, colName) {
 // mwili wa kadi unabaki: jina -> bei -> muuzaji  -> eneo.
 // ============================================================
 
-// [VerifiedPill] Kibandiko cha kijani chini-kushoto mwa picha — [R9] badge ya tangazo husika tu
+// [VerifiedPill] Kibandiko cha kijani chini-kushoto mwa picha â€” [R9] badge ya tangazo husika tu
 skh.cardVerifiedPill = function cardVerifiedPill(data, colName) {
     const k = skh.listingTrust(data, colName);
     if (!k) return '';
@@ -3234,7 +3537,7 @@ skh.cardVerifiedPill = function cardVerifiedPill(data, colName) {
     return '<span class="skh-verified-pill" title="' + skh.TRUST_LABELS[k] + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" width="10" height="10" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>' + short + '</span>';
 };
 
-// [OutPill] Bidhaa zikiwa zimeisha — kibandiko wazi juu ya picha
+// [OutPill] Bidhaa zikiwa zimeisha â€” kibandiko wazi juu ya picha
 skh.cardOutPill = function cardOutPill(data, colName) {
     if (colName !== 'products') return '';
     if (skh.isSoldOut(data)) return '<span class="skh-out-pill">' + skhTF('card_out', 'Zimeisha') + '</span>';   // [PART 3] stock ''/null si "imeisha"
@@ -3260,7 +3563,7 @@ skh.cardPriceHtml = function cardPriceHtml(data, colName) {
     if (!hasPrice) return '<span class="price skh-price skh-price--muted">' + skhTF('card_negotiable', model === 'negotiable' ? 'Maelewano' : 'Bei haijaainishwa') + '</span>';
     const amount = 'TSh ' + Number(data.price).toLocaleString();
     if (colName === 'services') {
-        if (model === 'range' && Number(data.minPrice) > 0 && Number(data.maxPrice) >= Number(data.minPrice)) return '<span class="price skh-price">TSh ' + Number(data.minPrice).toLocaleString() + '–' + Number(data.maxPrice).toLocaleString() + '</span>';
+        if (model === 'range' && Number(data.minPrice) > 0 && Number(data.maxPrice) >= Number(data.minPrice)) return '<span class="price skh-price">TSh ' + Number(data.minPrice).toLocaleString() + 'â€“' + Number(data.maxPrice).toLocaleString() + '</span>';
         const labels = { starting: skhTF('card_from', 'Kuanzia'), hourly: 'Kwa saa', per_job: 'Kwa kazi', per_day: 'Kwa siku', per_unit: 'Kwa kipimo', negotiable: 'Inajadiliwa' };
         return '<span class="price skh-price">' + (labels[model] ? '<span class="skh-price-prefix">' + labels[model] + ' </span>' : '') + '<span class="skh-amt">' + amount + '</span></span>';
     }
@@ -3268,11 +3571,11 @@ skh.cardPriceHtml = function cardPriceHtml(data, colName) {
     // [UI REFINEMENT 2026-11-03] Kipimo halisi (Kg/Lita/Kipande) chini ya bei.
     const unitRaw = (data && data.baseUnit ? String(data.baseUnit).trim() : '');
     const unitHtml = unitRaw ? '<small class="skh-unit">' + skhTF('card_per', 'kwa') + ' ' + skh.skhEscape(unitRaw) + '</small>' : '';
-    // [PHASE 0 — 2026-11-08] Bei ya awali: ndani ya .skh-price ili mpangilio
+    // [PHASE 0 â€” 2026-11-08] Bei ya awali: ndani ya .skh-price ili mpangilio
     // wa .skh-body (jina -> bei) usibadilike; haionekani bila punguzo halisi.
     const wasHtml = skh.cardWasPrice(data);
     /* [PHASE 0] .skh-amt + .skh-unit + .skh-was: mpangilio wa grid kwenye
-       css/70 — bei mstari wa kwanza, kipimo mstari wa pili, bei ya awali
+       css/70 â€” bei mstari wa kwanza, kipimo mstari wa pili, bei ya awali
        kulia. Hii inahakikisha kadi zote zina urefu sawa (hakuna bei
        inayovunjika mistari tofauti kati ya kadi). */
     return '<span class="price skh-price"><span class="skh-amt">' + amount + '</span>' + unitHtml + wasHtml + '</span>';
@@ -3304,6 +3607,15 @@ skh.cardOpenAttrs = function cardOpenAttrs(id, colName, label) {
     const iid = skh.skhJsEsc(id);
     const icol = skh.skhJsEsc(colName);
     const iLabel = skh.skhEscape(label || '');
+    /* [TATIZO 4 - MAREKEBISHO] Kadi yenye kitambulisho kisichotumika (undefined,
+       "", "undefined") ilikuwa na onclick halali lakini openProduct haikuweza
+       kufungua chochote â€” kadi ilibaki "isiyofunguka" bila ujumbe wala hitimuni.
+       Sasa: bila kitambulisho cha halali, kadi haitajaribiwi kufunguliwa na
+       inaonyesha ujumbe wazi badala ya kudumu nyete. */
+    const validId = !!(iid && iid !== 'undefined' && iid !== 'null');
+    if (!validId) {
+        return `role="group" aria-label="${iLabel}" data-skh-noopen="1" title="Bidhaa hii haipatikani sasa" onclick="if(window.skhToast){window.skhToast('Bidhaa hii haipatikani sasa');}"`;
+    }
     return `role="link" tabindex="0" aria-label="${iLabel}" onclick="openProduct('${iid}', '${icol}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openProduct('${iid}', '${icol}');}"`;
 };
 
@@ -3313,15 +3625,19 @@ skh.cardOpenAttrs = function cardOpenAttrs(id, colName, label) {
 skh.cardSellerMini = function cardSellerMini(data, iconName, colName) {
     const name = data.ownerName || data.driverName || data.fullName || data.storeName || '';
     if (!name) return '';
-    const uid = data.userId || data.sellerId || '';
+    // [IDENTITY UNIFICATION 2026-12-25] ONE owner resolver (shared/identity-core.mjs),
+    // aligned with firestore.rules ownsProduct/ownsByField (userId first). Every
+    // surface used to pick its own order, so one listing could open a different
+    // seller profile depending on which card you tapped.
+    const uid = skh.resolveOwnerId(data);
     const onClick = uid ? `onclick="event.stopPropagation(); if(window.openSellerProfile){window.openSellerProfile('${skh.skhJsEsc(uid)}','${skh.skhJsEsc(name)}');}"` : '';
     const a11y = uid ? 'role="link" tabindex="0" title="' + skhTF('tt_view_shop', 'Tazama duka') + '"' : '';
-    // [AUDIT 2026-09-16] Wafuasi wa muuzaji (data halisi ya DB tu — hatubandiki;
+    // [AUDIT 2026-09-16] Wafuasi wa muuzaji (data halisi ya DB tu â€” hatubandiki;
     // ikiwa muuzaji anao wafuasi, hesabu inasafirishwa kwenye doc ya bidhaa/
     // huduma/chombo (ownerFollowers) na itaonekana hapa moja kwa moja).
-    // [§12-§13 R8 FOLLOWERS: NO FAKE NUMBERS] Product/docs hazina count iliyo-
+    // [Â§12-Â§13 R8 FOLLOWERS: NO FAKE NUMBERS] Product/docs hazina count iliyo-
     // hifadhiwa; hesabu inaHYDRATE KWENDA live (skhHydrateFollowerCounts).
-    // Font hii ni slot tu — data halisi itapopatikana itaingia hapa.
+    // Font hii ni slot tu â€” data halisi itapopatikana itaingia hapa.
     const fAttr = uid ? ` data-fowner="${skh.skhJsEsc(uid)}"` : '';
     const followersHtml = uid
         ? ` <small class="skh-followers" data-fowner-count="${skh.skhJsEsc(uid)}" title="${skhTF('tt_followers', 'Wafuasi wa muuzaji')}" style="opacity:0;"></small>` : '';
@@ -3329,7 +3645,7 @@ skh.cardSellerMini = function cardSellerMini(data, iconName, colName) {
     </div>`;
 };
 
-/* [§12-§13 R8 HYDRATE FOLLOWERS] Baada ya feed/card kuonekana, vuta LIVE
+/* [Â§12-Â§13 R8 HYDRATE FOLLOWERS] Baada ya feed/card kuonekana, vuta LIVE
  * hesabu za wafuasi kwa wamiliki wote wa kadi zinazoonekana (batch live).
  * Chanzo = users[].followers array (yenyewee inatumika kwenye follow followe
  * (28-buyer-engagement + openProduct follow-btn)), errors zikosekerewa (zero). */
@@ -3342,7 +3658,7 @@ skh.hydrateFollowerCounts = async function hydrateFollowerCounts(rootEl) {
         const uids = Array.from(new Set(slots.map(s => s.getAttribute('data-fowner-count')).filter(Boolean)));
         if (!uids.length) return;
         const counts = {};
-        // Firestore 'in' query — aisha ya 10 - fallback ya kukijaduzima.
+        // Firestore 'in' query â€” aisha ya 10 - fallback ya kukijaduzima.
         const batches = [];
         for (let i = 0; i < uids.length; i += 10) batches.push(uids.slice(i, i + 10));
         await Promise.all(batches.map(async (batch) => {
@@ -3353,16 +3669,16 @@ skh.hydrateFollowerCounts = async function hydrateFollowerCounts(rootEl) {
                     const x = d.data() || {};
                     counts[x.uid] = Number(x.followersCount || x.followerCount || 0);
                 });
-            } catch (e) { /* batch flieptask — mashushe haitakuza */ }
+            } catch (e) { /* batch flieptask â€” mashushe haitakuza */ }
         }));
         slots.forEach(function (s) {
             const uid = s.getAttribute('data-fowner-count');
             const c = counts[uid];
-            if (typeof c !== 'number') return;   // haijapatikana — acha opacity:0
-            if (c > 0) { s.textContent = '· ' + c.toLocaleString() + ' ' + skhTF('card_followers', 'wafuasi'); s.style.opacity = '1'; }
-            else { s.textContent = '· 0 ' + skhTF('card_followers', 'wafuasi'); s.style.opacity = '0.55'; } // hakuna wafuasi: HASHA visible-lakini haughti — zero ni namba halisi
+            if (typeof c !== 'number') return;   // haijapatikana â€” acha opacity:0
+            if (c > 0) { s.textContent = 'Â· ' + c.toLocaleString() + ' ' + skhTF('card_followers', 'wafuasi'); s.style.opacity = '1'; }
+            else { s.textContent = 'Â· 0 ' + skhTF('card_followers', 'wafuasi'); s.style.opacity = '0.55'; } // hakuna wafuasi: HASHA visible-lakini haughti â€” zero ni namba halisi
         });
-    } catch (e) { /* kadi ionekane bila count — hassu */ }
+    } catch (e) { /* kadi ionekane bila count â€” hassu */ }
 };
 
 // [PinLocation] Mstari wa eneo mwembamba (pini + jina)
@@ -3383,7 +3699,7 @@ skh.activeBoostBadge = function activeBoostBadge(data) {
 // [ProductPostCard] TEASER: picha -> jina -> bei -> duka  -> eneo.
 // Taarifa kamili (stock, ulinzi, maoni) zipo kwenye ukurasa wa bidhaa.
 // [STOCK CHIP 2026-11-03] Hali halisi ya stock kwa kadi (data.stock pekee).
-/* [PART 3 2026-11-24] UKWELI WA STOCK — chanzo KIMOJA cha kusoma stock ya bidhaa.
+/* [PART 3 2026-11-24] UKWELI WA STOCK â€” chanzo KIMOJA cha kusoma stock ya bidhaa.
  * Kasoro iliyokuwa imeenea: `Number(data.stock)` inarudisha 0 kwa `''` na `null`, hivyo
  * bidhaa ambayo muuzaji hakuweka stock (form ikiachwa tupu) ilionyeshwa "Zimeisha" na
  * picha ikawa greyscale. Hapa tunatofautisha "haijulikani" (null) na "imeisha" (0).
@@ -3409,7 +3725,7 @@ skh.isSoldOut = function isSoldOut(data) {
     return skh.stockOutStatus(data);
 };
 
-/* [PHASE 0 — 2026-11-08] Hali ya upatikanaji: lebo TATU pekee kama
+/* [PHASE 0 â€” 2026-11-08] Hali ya upatikanaji: lebo TATU pekee kama
    ilivyoainishwa (Inapatikana / Stock ndogo / Imeisha). Namba hazibuniwi:
    lebo hutolewa kutoka `stock` halisi; `stock` isipokuwepo hakuna lebo. */
 skh.cardStockChip = function cardStockChip(data) {
@@ -3420,7 +3736,7 @@ skh.cardStockChip = function cardStockChip(data) {
     return '<span class="skh-stock-chip skh-stock-chip--in">' + skhTF('card_in_stock', 'Inapatikana') + '</span>';
 };
 
-/* [PHASE 0 — 2026-11-08] BEI YA AWALI — inaonyeshwa PEKEE ikiwa ni HALISI.
+/* [PHASE 0 â€” 2026-11-08] BEI YA AWALI â€” inaonyeshwa PEKEE ikiwa ni HALISI.
    Vyanzo vilivyopo kwenye data (mpangilio ule ule wa 123-home-layout.js):
    originalPrice | oldPrice | compareAtPrice. Ikiwa hakuna, au si kubwa
    kuliko bei ya sasa, HAKUNA kitu kinachoonyeshwa (hakuna punguzo la kubuni). */
@@ -3435,13 +3751,17 @@ skh.cardWasPrice = function cardWasPrice(data) {
     return '<span class="skh-was"><del>TSh ' + was.toLocaleString() + '</del>' + chip + '</span>';
 };
 
-/* [PHASE 0 — 2026-11-08] MSTARI WA MUUZAJI kwa kadi ya bidhaa: jina fupi
+/* [PHASE 0 â€” 2026-11-08] MSTARI WA MUUZAJI kwa kadi ya bidhaa: jina fupi
    (mstari mmoja) + tiki YA HALISI pekee (skh.cardVerified inasoma
    products.trust.product_inspection iliyotolewa na server). */
 skh.cardSellerLine = function cardSellerLine(data, colName) {
     const name = data.ownerName || data.storeName || data.sellerName || data.fullName || '';
     if (!name) return '';
-    const uid = data.userId || data.sellerId || '';
+    // [IDENTITY UNIFICATION 2026-12-25] ONE owner resolver (shared/identity-core.mjs),
+    // aligned with firestore.rules ownsProduct/ownsByField (userId first). Every
+    // surface used to pick its own order, so one listing could open a different
+    // seller profile depending on which card you tapped.
+    const uid = skh.resolveOwnerId(data);
     const inner = '<span class="skh-cs-name">' + skh.skhEscape(name) + '</span>' + skh.cardVerified(data, colName || 'products');
     if (!uid) return '<span class="skh-card-seller">' + inner + '</span>';
     return '<span class="skh-card-seller" role="link" tabindex="0" title="' + skhTF('tt_view_shop', 'Tazama duka') + '"'
@@ -3452,9 +3772,9 @@ skh.cardSellerLine = function cardSellerLine(data, colName) {
 };
 
 /* ==================================================================
-   [PHASE 0 — 2026-11-08] VITENDO VYA KADI YA BIDHAA
+   [PHASE 0 â€” 2026-11-08] VITENDO VYA KADI YA BIDHAA
    ------------------------------------------------------------------
-   Vitufe vitatu vinavyoita HANDLERS ZILIZOPO — hakuna biashara mpya:
+   Vitufe vitatu vinavyoita HANDLERS ZILIZOPO â€” hakuna biashara mpya:
      Weka Oda   -> addToCart(false)        [js/app/07-product.js]
      Patana Bei -> skhPsNegotiate('product')[js/app/39-product-showcase.js]
      Chat       -> openChatWithUser(uid)    [js/app/34-chat-core.js]
@@ -3462,10 +3782,10 @@ skh.cardSellerLine = function cardSellerLine(data, colName) {
    Details iliyofunguliwa (skh.currentOpenProduct, #pmQty, variants).
    Hivyo kitufe (1) hufungua bidhaa kwa openProduct() iliyopo, (2)
    husubiri muktadha ukomaa kwa kikomo cha muda, (3) huwasilisha ombi.
-   Ikiwa muktadha haukomaa, mtumiaji anabaki kwenye ukurasa wa bidhaa —
+   Ikiwa muktadha haukomaa, mtumiaji anabaki kwenye ukurasa wa bidhaa â€”
    hakuna kosa, hakuna kitufe kinachodai kimefanya kazi.
    Uhakiki wa bei/stock/variants/uthibitishaji unabaki ndani ya
-   addToCart() na skhPsNegotiate() — UI haigusi sheria zozote.
+   addToCart() na skhPsNegotiate() â€” UI haigusi sheria zozote.
    ================================================================== */
 skh.whenProductReady = function whenProductReady(id, cb) {
     let tries = 0;
@@ -3482,18 +3802,18 @@ skh.whenProductReady = function whenProductReady(id, cb) {
 skh.cardAction = function cardAction(kind, id, col, uid, name) {
     const colName = col || 'products';
     try {
-        // Share: nakili kiungo cha umma — haijataki maelezo ya bidhaa.
+        // Share: nakili kiungo cha umma â€” haijataki maelezo ya bidhaa.
         if (kind === 'share') {
             if (typeof window.skhShareCard === 'function') window.skhShareCard(id, colName);
             return;
         }
-        // Chat haihitaji Product Details — handler ipo tayari popote.
+        // Chat haihitaji Product Details â€” handler ipo tayari popote.
         if (kind === 'chat') {
             if (uid && typeof window.openChatWithUser === 'function') { window.openChatWithUser(uid, name || ''); return; }
             if (typeof window.openProduct === 'function') window.openProduct(id, colName);
             return;
         }
-        // Weka Oda / Patana Bei: fungua bidhaa kwanza (route iliyopo)…
+        // Weka Oda / Patana Bei: fungua bidhaa kwanza (route iliyopo)â€¦
         if (typeof window.openProduct === 'function') window.openProduct(id, colName);
         skh.whenProductReady(id, function (ready) {
             if (!ready) return;             // mtumiaji abaki kwenye bidhaa
@@ -3526,7 +3846,7 @@ window.skhShareCard = skh.shareCard;
 
 skh.cardActions = function cardActions(data, colName) {
     const id = skh.skhJsEsc(data.id);
-    const uid = String(data.userId || data.sellerId || '');
+    const uid = skh.resolveOwnerId(data);   // [IDENTITY UNIFICATION] same resolver as the card seller line
     const name = String(data.ownerName || data.storeName || data.sellerName || '');
     const soldOut = skh.isSoldOut(data);   // [PART 3] [DETAIL PARITY] kama Product Details
     const idArg = "'" + id + "'";
@@ -3537,7 +3857,7 @@ skh.cardActions = function cardActions(data, colName) {
         const label = skhTF(labelKey, labelFb);
         const off = soldOut && kind !== 'chat';
         // [CART-ICON 2026-11] kitufe cha kuweka kikapuni ni ICON TU (cart+plus),
-        // bila maneno — title/aria-label zinabaki kwa accessibility.
+        // bila maneno â€” title/aria-label zinabaki kwa accessibility.
         const iconOnly = (kind === 'order');
         const icn = iconOnly ? 'cart_plus' : iconName;
         return '<button type="button" class="skh-act ' + cls + (off ? ' is-off' : '') + (iconOnly ? ' skh-act--icon' : '') + '"'
@@ -3557,9 +3877,9 @@ skh.cardActions = function cardActions(data, colName) {
         + '</div>';
 };
 
-/* [PHASE 0 — 2026-11-08] Beji ya punguzo juu ya PICHA (-16%).
+/* [PHASE 0 â€” 2026-11-08] Beji ya punguzo juu ya PICHA (-16%).
    Inaonekana PEKEE ikiwa `originalPrice`/`oldPrice`/`compareAtPrice` ni
-   kubwa kuliko `price` — hakuna punguzo la kubuni. */
+   kubwa kuliko `price` â€” hakuna punguzo la kubuni. */
 skh.cardDiscountBadge = function cardDiscountBadge(data) {
     const price = Number(data && data.price);
     const was = Number((data && (data.originalPrice || data.oldPrice || data.compareAtPrice)) || 0);
@@ -3576,12 +3896,12 @@ skh.cardOpenChevron = function cardOpenChevron() {
 };
 
 skh.ProductPostCard = function ProductPostCard(data, colName) {
-    // [CARD POLICY 2026-09] Like/Save havionekani mbele ya kadi — vipo
+    // [CARD POLICY 2026-09] Like/Save havionekani mbele ya kadi â€” vipo
     // ndani ya ukurasa wa maelezo (detail) tu.
-    // [PHASE 0 — 2026-11-08 · PRODUCT CARD VISUAL REFINEMENT]
+    // [PHASE 0 â€” 2026-11-08 Â· PRODUCT CARD VISUAL REFINEMENT]
     // Muundo: PICHA (1:1, haikatwi) -> jina -> bei (+ unit, + bei ya awali
     // ikiwa ni halisi) -> muuzaji (+ tiki halisi) | tathmini halisi ->
-    // stock · eneo -> vitendo vitatu (Weka Oda · Patana Bei · Chat).
+    // stock Â· eneo -> vitendo vitatu (Weka Oda Â· Patana Bei Â· Chat).
     // Kila kipengele kinasoma data HALISI pekee; hakuna beji/bei ya kubuni.
     const overlays = [
         skh.activeBoostBadge(data),
@@ -3592,11 +3912,11 @@ skh.ProductPostCard = function ProductPostCard(data, colName) {
         skh.cardOutPill(data, 'products'),
         skh.cardHeartIcon(data, 'products') // [2026-11-20] was `col` (undefined here -> ReferenceError)
     ].join('');
-    // [PHASE 0] "Imeisha" inaonyeshwa MARA MOJA tu — pill juu ya picha
+    // [PHASE 0] "Imeisha" inaonyeshwa MARA MOJA tu â€” pill juu ya picha
     // (cardOutPill). Chip ya meta haijirudii; nafasi yake inabaki kwa eneo.
     const isSoldOut = skh.isSoldOut(data);   // [PART 3]
     const stockChip = isSoldOut ? '' : skh.cardStockChip(data);
-    // [R16 D7 — uamuzi wa mmiliki] Jina la muuzaji / tathmini HAVIONEKANI mbele ya kadi ya bidhaa
+    // [R16 D7 â€” uamuzi wa mmiliki] Jina la muuzaji / tathmini HAVIONEKANI mbele ya kadi ya bidhaa
     // (sawa na SokoHuruCard #1). Taarifa za muuzaji ziko kwenye ukurasa wa bidhaa (openProduct).
     const cardRating = skh.cardRatingCompact(data); // [OWNER CARD STYLE 2026-11-20] tathmini halisi tu, kulia mwa bei
     const foot = '';
@@ -3613,20 +3933,20 @@ skh.ProductPostCard = function ProductPostCard(data, colName) {
         </div> </div>`;
 };
 
-/* [SOKOHURU REDESIGN 2026-11 — CARD #1, imeidhinishwa na mmiliki]
-   Portrait 80/20: PICHA (contain, 80%) -> r1 jina+bei -> r2 unit/spec·condition·stock.
+/* [SOKOHURU REDESIGN 2026-11 â€” CARD #1, imeidhinishwa na mmiliki]
+   Portrait 80/20: PICHA (contain, 80%) -> r1 jina+bei -> r2 unit/specÂ·conditionÂ·stock.
    Hakuna mstari wa muuzaji, hakuna icons mbele ya kadi.
-   [2026-11-10 mmiliki: like/save/share KISHA cart pia zimeondolewa mbele —
+   [2026-11-10 mmiliki: like/save/share KISHA cart pia zimeondolewa mbele â€”
    zinachafua muonekano; details muhimu pekee. Vitendo vyote (oda/like/save/share)
    vinabaki kwenye ukurasa wa taarifa za bidhaa (kubofya kadi).
    Data HALISI pekee; isiyopatikana haionyeshwi (haibuniwi).
    Handler: openProduct (kadi nzima). */
 skh.SokoHuruCard = function SokoHuruCard(data, colName) {
-    /* [OWNER CARD STYLE 2026-11-20 — mfano wa mmiliki, kwa post ZOTE (bidhaa/huduma/usafiri)]
-       PICHA: kategoria (juu-kushoto) · ♡ (juu-kulia) · Imethibitishwa (chini-kulia, kweli tu)
-              · Zimeisha (chini-kushoto, bidhaa zilizoisha tu).
-       MAELEZO: jina (mstari 1) -> bei kushoto | ⭐ tathmini kulia (halisi tu).
-       Kipimo/hali/stock/eneo/muuzaji HAVIONEKANI mbele ya kadi — viko ndani ya ukurasa wa tangazo. */
+    /* [OWNER CARD STYLE 2026-11-20 â€” mfano wa mmiliki, kwa post ZOTE (bidhaa/huduma/usafiri)]
+       PICHA: kategoria (juu-kushoto) Â· â™¡ (juu-kulia) Â· Imethibitishwa (chini-kulia, kweli tu)
+              Â· Zimeisha (chini-kushoto, bidhaa zilizoisha tu).
+       MAELEZO: jina (mstari 1) -> bei kushoto | â­ tathmini kulia (halisi tu).
+       Kipimo/hali/stock/eneo/muuzaji HAVIONEKANI mbele ya kadi â€” viko ndani ya ukurasa wa tangazo. */
     const col = colName || 'products';
     const overlays = [
         skh.activeBoostBadge(data),
@@ -3638,7 +3958,7 @@ skh.SokoHuruCard = function SokoHuruCard(data, colName) {
         skh.cardOutPill(data, col)
     ].join('');
     const name = skh.skhEscape(((window.skhLocField ? window.skhLocField(data, 'title') : null) || data.title || data.name) || skhTF('card_product_def', 'Bidhaa'));
-    // kipimo (kwa Kg/Lita) hakionekani mbele ya kadi — kiko ndani ya ukurasa wa bidhaa
+    // kipimo (kwa Kg/Lita) hakionekani mbele ya kadi â€” kiko ndani ya ukurasa wa bidhaa
     const price = skh.cardPriceHtml(data, col).replace(/<small class="skh-unit">[\s\S]*?<\/small>/, '');
     const rating = skh.cardRatingCompact(data);
     return `<div class="skh-huru skh-oc" ${skh.cardOpenAttrs(data.id, col, data.title)}>
@@ -3650,13 +3970,13 @@ skh.SokoHuruCard = function SokoHuruCard(data, colName) {
 };
 
 // [HOME SKY 2026-11-21] Safu ya kijani ya taarifa ndani ya kadi (muonekano tu; data iliyopo pekee).
-//   Huduma:  [📍 eneo] ━━━ [aina ya huduma: ana kwa ana / mtandaoni]   (sehemu isiyo na data inaachwa)
-//   Usafiri: [● kutoka] ━━ 🚗 ━━ [kwenda ●]; bila njia maalum -> eneo la huduma.
+//   Huduma:  [ðŸ“ eneo] â”â”â” [aina ya huduma: ana kwa ana / mtandaoni]   (sehemu isiyo na data inaachwa)
+//   Usafiri: [â— kutoka] â”â” ðŸš— â”â” [kwenda â—]; bila njia maalum -> eneo la huduma.
 const SKH_PIN_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.6A2.6 2.6 0 1 1 12 6.4a2.6 2.6 0 0 1 0 5.2z"/></svg>';
-/* [PART 4 2026-11-24] MODE YA HUDUMA — chanzo KIMOJA.
+/* [PART 4 2026-11-24] MODE YA HUDUMA â€” chanzo KIMOJA.
  * Kasoro: fomu halisi ya kuchapisha huduma (19-roles.js submitSokohaiService) huhifadhi
  * `groupType` (physical/online/food/rental), lakini kadi na ukurasa wa huduma zilisoma
- * `section` pekee — hivyo huduma mpya zilikuwa hazionyeshi "Mtandaoni"/"Ana kwa ana".
+ * `section` pekee â€” hivyo huduma mpya zilikuwa hazionyeshi "Mtandaoni"/"Ana kwa ana".
  * Data ya zamani (`section`) inaendelea kutumika kwanza; hatubuni mode isiyojulikana. */
 skh.serviceMode = function serviceMode(data) {
     if (!data) return '';
@@ -3667,18 +3987,33 @@ skh.serviceMode = function serviceMode(data) {
     return '';
 };
 
-/* [PART 4 2026-11-24] HUDUMA INAWEZA KUONEKANA SOKONI?
- * Kanuni MOJA kwa huduma. `productEligible` haitumiki hapa kwa makusudi: inahitaji
- * `saleMode`/`channels` za bidhaa na ingefuta huduma ZOTE. Kanuni hii inakataa tu hati
- * zilizoondolewa/ zilizosimamishwa; hati za zamani zisizo na `status` zinaendelea kuonekana. */
-skh.serviceEligible = function serviceEligible(data) {
-    if (!data) return false;
-    if (data.deleted === true || data.archived === true || data.adminHidden === true) return false;
-    if (data.deletedAt || data.suspendedAt || data.archivedAt) return false;
-    const st = String(data.publicationStatus || data.status || data.listingStatus || '').toLowerCase();
-    if (['deleted', 'archived', 'suspended', 'blocked', 'rejected', 'removed', 'inactive', 'draft'].indexOf(st) !== -1) return false;
-    return true;
+/* [LISTING VISIBILITY 2026-12-25] HUDUMA / USAFIRI / SAFU MOJA.
+ *
+ * KASORO LILILOTHIBITISHWA: kila sehemu ilikuwa na kanuni yake mwenyewe.
+ *   - `renderFeedUI` / `paint()` / `_catalogSearchAugment`: BIDHAA + HUDUMA;
+ *   - `js/23-smart-search.js`: BIDHAA pekee;
+ *   - USAFIRI: hakuna kanuni popote â€” hata ukurasa wa undani ulikubali /d/<id>.
+ * Matokeo: dereva aliyesimamishwa aliendelea kuonekana kwenye Usafiri, search
+ * na ukurasa wake, wakati huduma iliyosimamishwa ilifutwa kutoka feed tu.
+ * Rekodi moja, majibu tofauti â€” "data iko sehemu moja lakini hapo nyingine".
+ *
+ * SASA: kanuni zimehamishwa kwenye `shared/listing-visibility-core.mjs`
+ * (safu, bila DOM, bila mzunguko wa import) na hapa tunazifungua kwenye `skh`.
+ * `productEligible` hubaki kwenye Product Foundation (39-product-core.js) na
+ * hupitishwa kama kiweko (injection) â€” moduli mbili hazitekelezani.
+ *
+ * Kanuni ni KAZI-KWAMBA pekee: inakataa tu hati zilizoondolewa/simamishwa.
+ * `availabilityStatus` (available/busy/offline) HAITUMIKI â€” kuwa "offline" si
+ * kuwa "imefutwa", na kukichuja hapo kungeficha usafiri mzima kutoka kwenye soko. */
+skh.serviceEligible = function serviceEligible(data) { return lvServiceEligible(data); };
+skh.driverEligible = function driverEligible(data) { return lvDriverEligible(data); };
+skh.listingVisible = function listingVisible(item) {
+    return lvListingVisible(item, { productEligible: productEligible });
 };
+skh.listingCollectionOf = function listingCollectionOf(item) { return lvCollectionOf(item); };
+skh.LISTING_REMOVED_STATUSES = LV_REMOVED_STATUSES;
+skh.TRANSPORT_COLLECTIONS = LV_TRANSPORT_COLLECTIONS;
+skh.lifecycleVisible = function lifecycleVisible(data) { return lvLifecycleVisible(data); };
 
 skh.cardServiceInfoRow = function cardServiceInfoRow(data) {
     if (!data) return '';
@@ -3696,7 +4031,7 @@ skh.cardRouteRow = function cardRouteRow(data) {
     const from = String(data.pickupRegion || data.location || data.region || '').trim();
     const to = String(data.destinationRegion || '').trim();
     if (from && to) {
-        return '<div class="skh-oc-info skh-oc-info--route" title="' + skh.skhEscape(from + ' → ' + to) + '">'
+        return '<div class="skh-oc-info skh-oc-info--route" title="' + skh.skhEscape(from + ' â†’ ' + to) + '">'
             + '<span class="skh-oc-info-a"><i class="skh-oc-dot" aria-hidden="true"></i><b>' + skh.skhEscape(from) + '</b></span>'
             + '<i class="skh-oc-info-line" aria-hidden="true"></i><span class="skh-oc-info-car" aria-label="' + skhTF('card_route_to', 'hadi') + '">' + skh.cardIcon('car', 14) + '</span><i class="skh-oc-info-line" aria-hidden="true"></i>'
             + '<span class="skh-oc-info-b"><b>' + skh.skhEscape(to) + '</b><i class="skh-oc-dot" aria-hidden="true"></i></span></div>';
@@ -3705,7 +4040,7 @@ skh.cardRouteRow = function cardRouteRow(data) {
     return '';
 };
 
-// [ServicePostCard] Mtindo mmoja na bidhaa: picha (kategoria/♡/Imethibitishwa) -> jina -> bei | ⭐.
+// [ServicePostCard] Mtindo mmoja na bidhaa: picha (kategoria/â™¡/Imethibitishwa) -> jina -> bei | â­.
 skh.ServicePostCard = function ServicePostCard(data, colName) {
     const tag = skh.cardCategoryBadge(data, 'services') || skh.cardTypeBadge('services');
     const overlays = [
@@ -3727,7 +4062,7 @@ skh.ServicePostCard = function ServicePostCard(data, colName) {
     </div>`;
 };
 
-// [TransportPostCard] Mtindo mmoja: aina ya chombo (juu-kushoto) · ♡ · Imethibitishwa -> jina/njia -> bei | ⭐.
+// [TransportPostCard] Mtindo mmoja: aina ya chombo (juu-kushoto) Â· â™¡ Â· Imethibitishwa -> jina/njia -> bei | â­.
 skh.TransportPostCard = function TransportPostCard(data, colName) {
     const overlays = [
         skh.activeBoostBadge(data),
@@ -3738,7 +4073,7 @@ skh.TransportPostCard = function TransportPostCard(data, colName) {
     ].join('');
     const routeFrom = data.pickupRegion || data.location || data.region || '';
     const routeTo = data.destinationRegion || '';
-    const routeText = [routeFrom, routeTo].filter(Boolean).join(' → ');
+    const routeText = [routeFrom, routeTo].filter(Boolean).join(' â†’ ');
     const title = ((window.skhLocField ? window.skhLocField(data, 'title') : null) || data.title || routeText) || skhTF('card_transport_def', 'Usafiri');
     const rating = skh.cardRatingCompact(data);
     return `<div class="feed-card-box skh-card skh-card--transport skh-oc" ${skh.cardOpenAttrs(data.id, 'drivers', title)}>
@@ -3787,7 +4122,7 @@ skh.renderMarketplaceSections = function renderMarketplaceSections(items) {
                 + '</div>';
         }).join('');
     };
-    // [2026-11-01] Empty rails no longer render as three grey "Hakuna…" boxes that
+    // [2026-11-01] Empty rails no longer render as three grey "Hakunaâ€¦" boxes that
     // make the home page look unfinished. Each rail now keeps its empty-state
     // markup (so tests/helpers can still read it) but its SECTION is collapsed
     // until it has at least one item.
@@ -3928,7 +4263,11 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
     // [RECYCLE 2026-11-21] Bidhaa iliyo kwenye Recycle Bin (archived / deleted / draft / hidden) haionekani
     // sokoni mpaka muuzaji airejeshe. Kabla: njia ya Home ('all') na cache hazikuchuja, hivyo bidhaa
     // zilizoondolewa zilibaki kwenye #mainFeed. Kichujio kimoja hapa kinahusu njia zote za kuchora feed.
-    filteredData = (filteredData || []).filter(d => !d || d.collectionName !== 'products' || typeof skh.productEligible !== 'function' || skh.productEligible(d));
+    // [LISTING VISIBILITY 2026-12-25] safu MOJA kwa kila njia ya kuchora feed
+    // (Home 'all', Bidhaa, Huduma, Usafiri, cache). Zamani BIDHAA pekee ndiyo
+    // ilichujwa hapa; huduma ilichujwa sehemu nyingine na usafiri HAUKUCHUJWA
+    // kabisa â€” ndiyo sababu rekodi zilikuonekana kwenye ukurasa mmoja tu.
+    filteredData = (filteredData || []).filter(d => !d || typeof skh.listingVisible !== 'function' || skh.listingVisible(d));
 
     // 1. Kuzuia muingiliano wa collection kwenye all-feed
     if (skh.currentFeedCollection !== 'all') {
@@ -3960,7 +4299,7 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
                 return ss.some(s => String(s).toLowerCase() === skh.activeCategory.toLowerCase());
             }
             const itemCat = data.category || '';
-            // [R4] canonical id ↔ reviewed legacy labels; unmapped values match only themselves
+            // [R4] canonical id â†” reviewed legacy labels; unmapped values match only themselves
             return categoryMatches(itemCat, skh.activeCategory);
         });
     }
@@ -3995,8 +4334,8 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
     // 5. Chujio la Search Query
     if (skh.searchQuery && skh.searchQuery.trim() !== "") {
         let query = skh.searchQuery.toLowerCase().replace(/\s+/g, ' ').trim();
-        // [§26 MODE-AWARE SEARCH] "simu mnada" / "bei jumla" / "group buy kundi"
-        // / "bei kushuka" — neno la mode linatolewa nje ya swali na kuwa filter.
+        // [Â§26 MODE-AWARE SEARCH] "simu mnada" / "bei jumla" / "group buy kundi"
+        // / "bei kushuka" â€” neno la mode linatolewa nje ya swali na kuwa filter.
         let forcedMode = null;
         const MODE_WORDS = [
             { mode: 'auction',    re: /\b(mnada|auction|zabuni|bid)\b/g },
@@ -4010,7 +4349,7 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
         if (forcedMode) {
             filteredData = filteredData.filter(function (d) { return d.saleMode === forcedMode; });
             // Ikiwa swali lilibaki tupu baada ya mode-word, onyesha zote za mode
-            // (si "hakuna matokeo") — mfano: user aandika tu "mnada".
+            // (si "hakuna matokeo") â€” mfano: user aandika tu "mnada".
         }
         const __sxA = (query && globalThis.SKHSearchEngine) ? globalThis.SKHSearchEngine.analyze(query) : null;
         filteredData = filteredData.filter(data => {
@@ -4040,7 +4379,7 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
         }
     }
 
-    // 6. Chujio la Mkoa (Location) — moja kati ya mikoa yote ya Tanzania
+    // 6. Chujio la Mkoa (Location) â€” moja kati ya mikoa yote ya Tanzania
     if (skh.filterRegion && skh.filterRegion.trim() !== "") {
         const region = skh.filterRegion.trim().toLowerCase();
         const regionDef = (skh.TZ_REGIONS || []).find(r => r.name.toLowerCase() === region);
@@ -4068,30 +4407,62 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
     skh.renderMarketplaceSections(filteredData);
 
     skh.cachedItems = filteredData; 
-    // [§1-§5 R8 FILTERS] HIFADHI YA SOURCE: cachedItems ni state ya SOURCE
+    // [Â§1-Â§5 R8 FILTERS] HIFADHI YA SOURCE: cachedItems ni state ya SOURCE
     // toka Firestore. Kuhandika hafuta filtra-emtsc (filtered) basi ya
     // algorithm nyingine (mfadhiri omega kupotea feed baada ya search).
     skh._visibleFeedItems = filteredData;
 
     // [ROUTE MATCHER 2026-09] Kwenye ukurasa wa USAFIRI mteja aanze kwa
-    // kuweka njia/vigezo — SokoHai humwonesha magari yanayopitia route yake
+    // kuweka njia/vigezo â€” SokoHai humwonesha magari yanayopitia route yake
     // (kisha majadiliano), badala ya kutangaza ombi kwa upofu.
     const matcherBanner = (skh.currentFeedCollection === 'drivers')
-        ? `<div class="skh-route-cta" style="grid-column: 1/-1;"> <span class="skh-route-cta-ic">${skh.cardIcon('filter', 22)}</span> <div class="skh-route-cta-txt"> <b>Unatafuta chombo cha kusafirisha?</b> <span>Weka njia yako (kutoka -> kwenda) na vigezo vya mzigo/abiria — utaona magari yanayopitia route hiyo.</span> </div> <button type="button" class="skh-route-cta-btn" onclick="if(window.openRideRequestModal){window.openRideRequestModal();}">${skh.cardIcon('search', 15)} <span>Tafuta gari kwa njia</span></button> </div>` : '';
+        ? `<div class="skh-route-cta" style="grid-column: 1/-1;"> <span class="skh-route-cta-ic">${skh.cardIcon('filter', 22)}</span> <div class="skh-route-cta-txt"> <b>Unatafuta chombo cha kusafirisha?</b> <span>Weka njia yako (kutoka -> kwenda) na vigezo vya mzigo/abiria â€” utaona magari yanayopitia route hiyo.</span> </div> <button type="button" class="skh-route-cta-btn" onclick="if(window.openRideRequestModal){window.openRideRequestModal();}">${skh.cardIcon('search', 15)} <span>Tafuta gari kwa njia</span></button> </div>` : '';
 
     const __hasServerMore = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.hasMore);
     const __pageError = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.error);
+    if (filteredData.length === 0 && __hasServerMore && !__pageError) {
+        // [TATIZO 3 - MAREKEBISHO] Hapa palikuwa na tu "Inapakia..." â€” bila mipaka.
+        // Ukosefu wa muda kati ya ombi la 2 na data lakefika hukuwa na "loading" isiyoisha
+        // (sababu: query yenye constraint mbili zinazohitaji composite index).
+        // Sasa: wakati huenda kwenye data ya jedwali liliyopo (cachedItems zimehifadhiwa),
+        // kwa hiyo onyesha kadi zilizopo badala ya kuachwa na upau wa "Inapakia" peke yake.
+        const __prior = (skh.cachedItems || []).filter((p) => (__normalizeFeedCollection(p.collectionName) || p.collectionName) === __wantCollection);
+        const __priorVisible = __prior.slice(0, Math.max(skh.currentLimit || 20, 0));
+        if (__priorVisible.length) {
+            feedGrid.innerHTML = __priorVisible.map((item) => skh.renderCardHTML(item)).join('');
+            skh.setupAdaptiveFeed(feedGrid);
+            return;
+        }
+        feedGrid.innerHTML = `
+            <div class="skh-loading-state" style="grid-column: 1/-1; text-align:center; padding:36px 12px;">
+                <div class="skh-spin" style="width:34px;height:34px;border:3px solid var(--border);border-top-color:var(--green);border-radius:50%;margin:0 auto 14px;"></div>
+                <b style="display:block;font-size:14px;color:var(--ink);margin-bottom:4px;">Inapakia bidhaaâ€¦</b>
+                <p style="font-size:12px;color:var(--muted);margin:0;">Inasubiri data kutoka SokoHai. Hii haimadoshi sekunde 15.</p>
+            </div>`;
+        skh.setupAdaptiveFeed(feedGrid);
+        // Muda wa mwisho: usiwachwe na hali hii milele.
+        const __genL = skh._feedGen;
+        setTimeout(() => {
+            if (skh._feedGen !== __genL) return;
+            const __f = document.getElementById('mainFeed');
+            if (!__f || !__f.querySelector('.skh-loading-state')) return;
+            __f.innerHTML = `
+                <div class="skh-empty" style="grid-column: 1/-1;"> <span class="skh-empty-icon">${skh.cardIcon('search', 30)}</span> <b>Hatukupata data kwa sasa</b> <p> Mtandao ulichelewa. Jaribu tena.</p> <button class="skh-empty-btn" onclick="loadMainFeed(window.skh.currentFeedCollection||'all');">Jaribu tena</button> </div>`;
+            skh.setupAdaptiveFeed(__f);
+        }, 15000);
+        return;
+    }
     if (filteredData.length === 0 && !__hasServerMore && !__pageError) {
         feedGrid.innerHTML = matcherBanner + `
-            <div class="skh-empty" style="grid-column: 1/-1;"> <span class="skh-empty-icon">${skh.cardIcon('search', 30)}</span> <b>Hatujapata matokeo</b> <p>${skh.currentFeedCollection === 'drivers' ? 'Jaribu neno lingine au badilisha kategoria — au tafuta gari kwa njia yako.' : (skh.currentFeedCollection === 'services' ? 'Jaribu neno lingine au chagua sehemu nyingine ya huduma.' : 'Jaribu neno lingine au badilisha kategoria.')}</p> <button class="skh-empty-btn" onclick="resetAppState(); loadMainFeed('all');">Onyesha Vyote</button> </div>`;
+            <div class="skh-empty" style="grid-column: 1/-1;"> <span class="skh-empty-icon">${skh.cardIcon('search', 30)}</span> <b>Hatujapata matokeo</b> <p>${skh.currentFeedCollection === 'drivers' ? 'Jaribu neno lingine au badilisha kategoria â€” au tafuta gari kwa njia yako.' : (skh.currentFeedCollection === 'services' ? 'Jaribu neno lingine au chagua sehemu nyingine ya huduma.' : 'Jaribu neno lingine au badilisha kategoria.')}</p> <button class="skh-empty-btn" onclick="resetAppState(); loadMainFeed('all');">Onyesha Vyote</button> </div>`;
         skh.setupAdaptiveFeed(feedGrid);
         return;
     }
 
     /* [PERF 2026-09-21] Paginate render: awali kadi ZOTE (hadi 160 kwenye
-       Home) zilichorwa mara moja — DOM nzito + scroll ya kwanza polepole.
+       Home) zilichorwa mara moja â€” DOM nzito + scroll ya kwanza polepole.
        Sasa chora currentLimit (20) kwanza; zilizobaki kwa "Onyesha zaidi"
-       au infinite-scroll iliyopo (#bottomTrigger → currentLimit += 20). */
+       au infinite-scroll iliyopo (#bottomTrigger â†’ currentLimit += 20). */
     const __total = filteredData.length;
     const __lim = Math.max(1, skh.currentLimit || 20);
     const __visible = filteredData.slice(0, __lim);
@@ -4111,16 +4482,22 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
         /* [LAZY 2026-11-04] Kitufe cha "Onyesha zaidi" KIMEONDOLEWA.
            Badala yake sentinel isiyoonekana: js/app/60-lazy-feed.js huipima kwa
            IntersectionObserver (900px kabla ya mwisho) na kuongeza bidhaa
-           kiotomatiki mteja anapokaribia kuscroll. */
+           kiotomatiki mteja anapokaribia kuscroll.
+           [TATIZO 3 - MAREKEBISHO] Ujumbe huu ulikuwa "Inapakia bidhaa zaidiâ€¦"
+           usiyoisha: kwa tab ya HUDUMA, `currentLimit` ilikuwa sawa sawa na idadi
+           ya rekodi zilizofanyika filter (4), hivyo hakuna kitu cha kuongeza â€”
+           lakini `hasServerMore` ilibaki true kwa sababu ya ukurasa mwingine wa
+           server. Sasa: ujumbe ni wa kufungua kwa mkono, na una muda (15s) baada
+           ya hapo hufuta sentinel yenyewe badala ya kuacha mvirinyo wa milele. */
         const __left = __total - __visible.length;
         html += `<div class="skh-lazy" data-skh-lazy="1" data-left="${__left}" style="grid-column:1/-1;">`
             + `<span class="skh-lazy-spin" aria-hidden="true"></span>`
-            + `<small>Inapakia bidhaa zaidi…</small></div>`;
+            + `<small>Inapakia bidhaa zaidiâ€¦</small></div>`;
     }
     feedGrid.innerHTML = html;
     skh.setupAdaptiveFeed(feedGrid);
 
-    // [§12-§13 R8] HYDRATE hesabu HALISI za wafuasi (fire-and-forget —
+    // [Â§12-Â§13 R8] HYDRATE hesabu HALISI za wafuasi (fire-and-forget â€”
     // haitazuia render: kadi zinaonekana mara moja, counts zinaingia baadaye).
     try { skh.hydrateFollowerCounts(feedGrid).catch(function () {}); } catch (e) {}
 }
@@ -4131,7 +4508,16 @@ window.skhRetryFeedPage = function () { if (skh._tabFeed && skh._tabFeed.active)
 window.skhFeedShowMore = function () {
     try {
         if (skh._tabFeed && skh._tabFeed.active && skh._tabFeed.loading) return;
-        skh.currentLimit = (skh.currentLimit || 20) + 20;
+        /* [TATIZO 3 - MAREKEBISHO] Ukosefu wa idadi ya rekodi zilizofanyika filter
+           (kwa mfano HUDUMA = 4) ulikuwa na `currentLimit` kiongezeke bila kusudi:
+           kila hatua iliongeza 20 zaidi kwenye 20, hivyo "left" haikuwa isiwatke.
+           Sasa kikomo hujikinga kwa idadi halisi ya rekodi zilizofanyika filter. */
+        const __want = __normalizeFeedCollection(skh.currentFeedCollection || 'all') || (skh.currentFeedCollection || 'all');
+        const __src = (__want === 'all') ? (skh.cachedItems || []) : (skh.cachedItems || []).filter((p) => (__normalizeFeedCollection(p.collectionName) || p.collectionName) === __want);
+        const __have = __src.length;
+        const __cur = Math.max(20, skh.currentLimit || 20);
+        if (__have && __cur >= __have && !(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.hasMore)) return;
+        skh.currentLimit = (__have ? Math.min(__cur + 20, __have) : __cur + 20);
         skh.loadMainFeed(skh.currentFeedCollection || 'all');
     } catch (e) {}
 };
@@ -4503,15 +4889,41 @@ skh.smartCartStockLimit = function smartCartStockLimit(x){
     return null;
 };
 
-skh.smartCartSellerId = function smartCartSellerId(x){ return x.sellerId || x.userId || x.ownerId || 'unknown_seller'; }
+skh.smartCartSellerId = function smartCartSellerId(x){
+    // [IDENTITY UNIFICATION 2026-12-25] was `sellerId || userId || ownerId`, which
+    // grouped a cart by a DIFFERENT key than the feed and the profile used.
+    return skh.resolveOwnerId(x) || 'unknown_seller';
+}
 
 skh.smartCartSellerName = function smartCartSellerName(x){ return x.sellerName || x.ownerName || x.seller || 'Seller'; }
 
-skh.smartCartImg = function smartCartImg(x){ try { return skh.getOptimizedImageUrl(x.image || x.images?.[0] || ''); } catch(e) { return x.image || x.images?.[0] || ''; } }
+// [IMAGE RESOLVER 2026-12-26] mpangilio wa uwanja MOJA (image, imageUrl, images,
+// imagesArray, ...) badala ya `image || images[0]` ya kibinafsi. Rekodi ya zamani
+// yenye `imagesArray` pekee ilikuwa haionekani hapa.
+skh.smartCartImg = function smartCartImg(x){
+    try {
+        const r = skh.resolveImageUrl(x, {});
+        return r.url ? skh.getOptimizedImageUrl(r.url) : '';
+    } catch(e) {
+        return (x && (x.image || x.images?.[0])) || '';
+    }
+}
 
 skh.smartCartToken = function smartCartToken(){ return 'SPC-' + Date.now() + '-' + Math.random().toString(36).slice(2,7).toUpperCase(); }
 
-skh.smartCartSave = function smartCartSave(){ skh.localStorage.setItem('sokohai_cart', JSON.stringify(skh.myCart || [])); try { if(skh.currentUserData?.docId) skh.updateDoc(skh.doc(skh.db,'users',skh.currentUserData.docId), { cart: skh.myCart || [] }); } catch(e) {} }
+// [UID CONSISTENCY 2026-12-25] ID ya `users/{id}` ni UID ya Auth. `docId` ni
+// nakala ya akiba; kutumia yake pekee ilikuwa inaweza kuandika cart kwa
+// document ya akaunti nyingine baada ya kubadilisha akaunti.
+skh.smartCartSave = function smartCartSave(){
+    skh.localStorage.setItem('sokohai_cart', JSON.stringify(skh.myCart || []));
+    try {
+        const who = (typeof skh.resolveUserDocId === 'function')
+            ? skh.resolveUserDocId(skh.currentUser, skh.currentUserData)
+            : { id: (skh.currentUserData && skh.currentUserData.docId) || (skh.currentUser && skh.currentUser.uid) || '' };
+        if (who.staleProfile) console.warn('[UID CONSISTENCY] wasifu uliohifadhiwa ni wa UID tofauti â€” tumia UID ya Auth, si docId.');
+        if (who.id) skh.updateDoc(skh.doc(skh.db,'users',who.id), { cart: skh.myCart || [] });
+    } catch(e) {}
+}
 
 skh.spStatusClass = function spStatusClass(s=''){ const x=String(s).toLowerCase(); if(x.includes('delivered')||x.includes('complete')||x.includes('verified')||x.includes('protected')||x.includes('secured')) return 'green'; if(x.includes('pending')||x.includes('waiting')||x.includes('preparing')||x.includes('transit')) return 'amber'; if(x.includes('dispute')||x.includes('refund')) return 'red'; return ''; }
 
@@ -4544,8 +4956,8 @@ skh.buildSokoPayCoreTx = function buildSokoPayCoreTx({ orderId, transactionToken
         outsideSeller, sellerPortalToken, sellerPortalLink:`sokohai://seller-portal/${sellerPortalToken}`,
         items:sellerItems, amount:subtotal, totals:calc,
         paymentStatus:'Payment Pending', escrowStatus:'Waiting Payment', shipmentStatus:'Preparing', contractStatus:'Contract Active', orderStatus:'Pending', tokenStatus:'Tokens Ready',
-        courier:{ name:'Not assigned', phone:'', vehicle:'', currentLocation:null, eta:'—', distance:'—' },
-        sellerDetails:{ rating:sellerProfile?.rating || '—', businessName:sellerProfile?.shopName || sellerItems[0]?.sellerName || 'Seller', supportContact:(sellerProfile?.phone || sellerProfile?.businessPhone) || sellerItems[0]?.sellerPhone || '' },
+        courier:{ name:'Not assigned', phone:'', vehicle:'', currentLocation:null, eta:'â€”', distance:'â€”' },
+        sellerDetails:{ rating:sellerProfile?.rating || 'â€”', businessName:sellerProfile?.shopName || sellerItems[0]?.sellerName || 'Seller', supportContact:(sellerProfile?.phone || sellerProfile?.businessPhone) || sellerItems[0]?.sellerPhone || '' },
         contract:{ warranty:'Warranty Active', returnPolicy:'Return Policy Available', protectionEnds:new Date(Date.now()+7*86400000).toISOString(), digitalAgreement:'Generated' },
         documents:{ receipt:true, invoice:true, deliveryNote:true, warranty:true, contract:true },
         timeline:skh.spTimelineBase().map((x,idx)=>({ title:x[0], description:x[1], at: idx===0?new Date().toISOString():null, done:idx===0 })),
@@ -4576,7 +4988,7 @@ skh.orchProductMeta = function orchProductMeta(p={}){
         category:p.category || p.productCategory || 'General', sku:p.sku || p.SKU || ('SKU-'+(p.id||Date.now()).toString().slice(-6)),
         unitPrice:skh.smartCartPrice ? skh.smartCartPrice(p) : skh.orchNum(p.price), discount:skh.orchNum(p.discount,0), tax:skh.orchNum(p.tax,0),
         weightKg, dimensions:{ lengthCm,widthCm,heightCm }, fragile:!!(p.fragile || p.isFragile), hazardous:!!(p.hazardous || p.isHazardous),
-        warranty:p.warranty || 'Seller Warranty', returnPolicy:p.returnPolicy || 'SokoHai/Seller return policy', availableStock:p.stock ?? p.quantity ?? p.availableStock ?? '—',
+        warranty:p.warranty || 'Seller Warranty', returnPolicy:p.returnPolicy || 'SokoHai/Seller return policy', availableStock:p.stock ?? p.quantity ?? p.availableStock ?? 'â€”',
         verificationStatus:p.productVerificationStatus || p.verificationStatus || 'marketplace_listed', preferredShipping:p.preferredShipping || p.shippingRequirements || (p.fragile?'fragile':'standard')
     };
 }
@@ -4601,7 +5013,7 @@ skh.orchBuildShipment = function orchBuildShipment(core, carrier, calc){
     return {
         shipmentId, trackingId, shipmentToken:core.shipmentToken, orderId:core.orderId, transactionToken:core.transactionToken, sokopayCoreId:core.sokopayCoreId || '',
         buyerId:core.buyerId, sellerId:core.sellerId, courierId:carrier?.id || 'not_selected', courierName:carrier?.name || 'Not selected', courierCompany:carrier?.company || '',
-        driverName:carrier?.driverName || 'After assignment', driverPhone:carrier?.driverPhone || '', vehicleType:carrier?.vehicleType || '', vehiclePlate:carrier?.plate || 'After assignment', capacity:carrier?.capacity || '', insuranceStatus:carrier?.insurance?'insured':'not_insured', verificationBadge:carrier?.verified?'verified':'pending', rating:carrier?.rating || '—',
+        driverName:carrier?.driverName || 'After assignment', driverPhone:carrier?.driverPhone || '', vehicleType:carrier?.vehicleType || '', vehiclePlate:carrier?.plate || 'After assignment', capacity:carrier?.capacity || '', insuranceStatus:carrier?.insurance?'insured':'not_insured', verificationBadge:carrier?.verified?'verified':'pending', rating:carrier?.rating || 'â€”',
         pickupLocation:core.items?.[0]?.sellerLocation || core.items?.[0]?.location || 'Seller location', deliveryAddress:document.getElementById('smartShippingAddress')?.value || window.smartCartState.address || '', specialInstructions:document.getElementById('smartOrderNotes')?.value || window.smartCartState.notes || '', package:calc.package, escrowStatus:core.escrowStatus, shippingCost:carrier?.price || calc.shipping, status:'Courier Assigned', timeline:[{title:'Shipment Created',at:new Date().toISOString(),done:true},{title:'Courier Assigned',at:new Date().toISOString(),done:true},{title:'Collected',at:null,done:false},{title:'In Transit',at:null,done:false},{title:'Delivered',at:null,done:false}], createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()
     };
 }
@@ -4646,7 +5058,7 @@ skh.lgxLoadCompanies = async function lgxLoadCompanies(){
     const pkg=skh.lgxPackage();
     let carriers = typeof window.loadSokoHaiCarriers==='function' ? await window.loadSokoHaiCarriers() : (window.sokohaiCarrierFallbacks||[]);
     // Add sponsored/premium examples without replacing existing.
-    carriers = carriers.map((c,i)=>({ ...c, sponsored: c.sponsored ?? (i===1), premium: c.premium ?? (c.verified && (parseFloat(c.rating)||0)>=4.5), coverageArea:c.coverageArea||'Local/Regional routes', completedDeliveries:(c.completedDeliveries != null ? c.completedDeliveries : '—') /* [AUDIT-FIX §42] ilikuwa Math.random(80..980) */, activeVehicles:(c.activeVehicles != null ? c.activeVehicles : '—') /* [AUDIT-FIX §42] ilikuwa Math.random(2..42) */, branches:c.branches||'Main branch', warehouses:c.warehouses||'Available on request', operatingHours:c.operatingHours||'08:00 - 20:00', coldChain: /refrigerated|cold/i.test(c.vehicleType||''), heavyCargo:(c.capacityKg||0)>2000, fragileCargo:!!c.insurance, expressDelivery:/moto|express|fast/i.test(c.name+' '+c.eta) }));
+    carriers = carriers.map((c,i)=>({ ...c, sponsored: c.sponsored ?? (i===1), premium: c.premium ?? (c.verified && (parseFloat(c.rating)||0)>=4.5), coverageArea:c.coverageArea||'Local/Regional routes', completedDeliveries:(c.completedDeliveries != null ? c.completedDeliveries : 'â€”') /* [AUDIT-FIX Â§42] ilikuwa Math.random(80..980) */, activeVehicles:(c.activeVehicles != null ? c.activeVehicles : 'â€”') /* [AUDIT-FIX Â§42] ilikuwa Math.random(2..42) */, branches:c.branches||'Main branch', warehouses:c.warehouses||'Available on request', operatingHours:c.operatingHours||'08:00 - 20:00', coldChain: /refrigerated|cold/i.test(c.vehicleType||''), heavyCargo:(c.capacityKg||0)>2000, fragileCargo:!!c.insurance, expressDelivery:/moto|express|fast/i.test(c.name+' '+c.eta) }));
     carriers = carriers.filter(c => (c.capacityKg||0)>=pkg.weightKg || c.service==='customer_pickup');
     carriers.forEach(c=>c.matchScore=skh.lgxScoreCarrier(c,pkg,window.logisticsMarketplaceState));
     window.logisticsMarketplaceState.carriers=carriers;
@@ -4675,7 +5087,7 @@ try { window.skh = skh; } catch (e) {}
 
 export { skh };
 
-// [§19 GENERIC-ALERT FIX 2026-09] Ripoti kamili ya kiufundi kwa console
+// [Â§19 GENERIC-ALERT FIX 2026-09] Ripoti kamili ya kiufundi kwa console
 // (function, collection, docId, requestId, timestamp) bila kumfanyia
 // mtumiaji "raw Firebase error". Hutumika na vitendo vya majadiliano/SokoPay.
 window.skhReportError = function skhReportError(scope, err, ctx) {
@@ -4695,7 +5107,7 @@ window.skhReportError = function skhReportError(scope, err, ctx) {
 
 /* ================= [R24] GLOBAL TOAST (window.showToast) =================
  * Chat groups/discover zilitumia window.showToast kwa arifa fupi (success/info)
- * lakini hakukuwa na implimentesheni — guarded calls zote zilikuwa no-op.
+ * lakini hakukuwa na implimentesheni â€” guarded calls zote zilikuwa no-op.
  * Hii ni toast ndogo isiyozuia UI: fixed-bottom, auto-dismiss, ARIA-live.
  * Si modal; si fake state; halina effect yoyote kwenye store/screens. */
 (function () {

@@ -1,0 +1,371 @@
+/* ==== css/69-category-tiles.css ==== */
+/* [R13-G 2026-11] Category tiles: REAL photos kept (owner's decision), presented in a friendly, clean
+ * container like the owner's "Kategoria za Bidhaa" reference: white rounded card, soft shadow, photo
+ * framed inside with its own radius, bold label under it. Desktop home: 2 rows x 6 + "Zaidi". */
+.cps-t-d { display: none; }
+.cps-grid-ic { display: none; }
+
+/* ---------- home: phone — [HOME 2026-11-23] photos stand on the page, name underneath; no card, border or shadow per
+   tile (owner request). One row that scrolls sideways; every photo the same size and never stretched (contain). ---------- */
+@media (max-width: 899px) {
+    body:has(#navTabHome.active) #categoryPhotoStrip { display: flex !important; gap: 14px !important; overflow-x: auto !important; overscroll-behavior-x: contain; scroll-snap-type: x proximity;
+        padding: 2px 2px 6px !important; scrollbar-width: none; }
+    body:has(#navTabHome.active) #categoryPhotoStrip::-webkit-scrollbar { display: none; }
+    body:has(#navTabHome.active) #categoryPhotoStrip .cps-card { flex: 0 0 72px !important; width: 72px !important; min-width: 72px !important; background: transparent !important; border: 0 !important;
+        border-radius: 0 !important; padding: 0 !important; box-shadow: none !important; gap: 6px !important; scroll-snap-align: start; }
+    body:has(#navTabHome.active) #categoryPhotoStrip .cps-card-img { width: 72px !important; height: 72px !important; aspect-ratio: 1 / 1; border-radius: 16px !important; box-shadow: none !important; border: 0 !important; overflow: hidden; }
+    body:has(#navTabHome.active) #categoryPhotoStrip .cps-card-img img { width: 100% !important; height: 100% !important; object-fit: contain !important; }
+    body:has(#navTabHome.active) #categoryPhotoStrip .cps-card-name { font-weight: 700 !important; color: #1E3A31 !important; font-size: 11.5px !important; line-height: 1.2 !important; letter-spacing: -.1px;
+        text-align: center; white-space: nowrap !important; overflow: hidden; text-overflow: ellipsis; padding: 0 !important; background: none !important; }
+    body:has(#navTabHome.active) #categoryPhotoStrip .cps-card--more .cps-more-ico { width: 72px !important; height: 72px !important; border-radius: 16px; }
+}
+
+/* ---------- home: desktop grid "Kategoria za Bidhaa" ---------- */
+@media (min-width: 900px) {
+    #categoryStrip .cps-t-m { display: none; }
+    #categoryStrip .cps-t-d { display: inline; }
+    #categoryStrip .cps-title-bar { display: none !important; }
+    #categoryStrip .cps-grid-ic { display: inline-grid; color: #12946F; margin-right: 10px; vertical-align: -5px; }
+    #categoryStrip .cps-title { font: 900 26px/1.15 Inter, system-ui, sans-serif !important; color: #0F3B2E !important; display: flex; align-items: center; }
+    #categoryStrip .cps-head-rule { display: none !important; }
+    #categoryStrip .cps-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+    #categoryStrip .cps-more { border: 1.5px solid #12946F !important; border-radius: 999px !important; padding: 10px 18px !important; color: #0F6E55 !important;
+        background: #fff !important; font: 800 15px/1 Inter, system-ui, sans-serif !important; display: inline-flex; gap: 8px; align-items: center; }
+    #categoryStrip .cps-more:hover { background: #EEF8F3 !important; }
+    #categoryStrip #categoryPhotoStrip.cps-strip { display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px !important; overflow: visible !important; padding: 2px !important; }
+    #categoryStrip #categoryPhotoStrip .cps-card { width: auto !important; max-width: none !important; min-width: 0 !important; flex: none !important; background: transparent !important;
+        border: 0 !important; border-radius: 0 !important; padding: 0 !important; gap: 10px !important; box-shadow: none !important;
+        display: flex !important; flex-direction: column !important; align-items: stretch !important; transition: transform .15s ease, box-shadow .15s ease; }
+    #categoryStrip #categoryPhotoStrip .cps-card:hover { transform: translateY(-2px); }
+    #categoryStrip #categoryPhotoStrip .cps-card:focus-visible { outline: 2px solid #12946F; outline-offset: 4px; border-radius: 16px !important; }
+    #categoryStrip #categoryPhotoStrip .cps-card-img img { width: 100% !important; height: 100% !important; object-fit: contain !important; position: absolute; inset: 0; display: block; }
+    #categoryStrip #categoryPhotoStrip .cps-card-img { width: 100% !important; height: auto !important; min-height: 96px; aspect-ratio: 1 / 1; max-width: 128px; align-self: center; border-radius: 14px !important; overflow: hidden; background: #F3F7F5; position: relative; }
+    #categoryStrip #categoryPhotoStrip .cps-card-name { padding: 0 !important; font: 800 16px/1.2 Inter, system-ui, sans-serif !important; color: #10231D !important; text-align: center;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: none !important; }
+    #categoryStrip #categoryPhotoStrip .cps-card--more { justify-content: center !important; align-items: center !important; min-height: 0 !important; }
+    #categoryStrip #categoryPhotoStrip .cps-card--more .cps-more-ico { width: 72px !important; height: 72px !important; border-radius: 50% !important; background: #12946F !important; color: #fff !important; display: grid; place-items: center; }
+    #categoryStrip #categoryPhotoStrip .cps-card--more b { font: 800 16px/1.2 Inter, system-ui, sans-serif; color: #10231D; }
+}
+
+/* ---------- Category explorer ("Chagua Kategoria") — [CLOUD REDESIGN 2026-12-24] ----------
+ * Muonekano uliokubaliwa na mmiliki (rejea: "SokoHai Marketplace Categories"):
+ * anga la bluu na mawingu meupe nyuma ya ukurasa mzima, kadi nyeupe zenye picha
+ * kubwa na jina bold katikati chini yake.
+ *
+ * HUU ndio chanzo KIFUPI cha muonekano wa explorer. Block ya zamani ya
+ * "compact" hapo chini (columns 4/5/7, picha 48/58/72px, majina yaliyobanwa)
+ * imeondolewa kabisa badala ya kuongeza overrides — ilikuwa ndiyo sababu ya
+ * cards kubanwa. Rules za #catGridContainer kutoka css/83 §9 (kadi za uwazi)
+ * nazo zimeondolewa huko; §9 imebaki kwa home strip tu.
+ *
+ * Columns: simu 2 · tablet 3 (600–899px) · desktop ndogo 4 (900–1149px) ·
+ * desktop 5 (>=1150px). Picha: fremu moja ya 4:3 kwa kadi zote, object-fit:
+ * contain (picha inaonekana nzima, haikatwi). Majina: hayakatwi kamwe —
+ * hakuna line-clamp/ellipsis; majina marefu hunyooka mistari 2–3.
+ * Mawingu: asset ile ile nyepesi ya nyumbani (assets/img/home/sky-clouds.svg,
+ * ~3.5 KB) juu ya gradient ya anga — hakuna picha mpya kubwa ya background.
+ * IDs za kategoria, onclick handlers, Zote/Rudi na kuchuja bidhaa havikubadilika.
+ */
+html body #categoryModal {
+    position: fixed !important;
+    inset: 0 !important;
+    max-height: none !important;
+    padding: 0 !important;
+    align-items: stretch !important;
+    justify-content: stretch !important;
+    overflow: hidden !important;
+    /* anga + mawingu ya ukurasa mzima (consistent kwenye listing zote za explorer) */
+    background:
+        url("../assets/img/home/sky-clouds.svg") center top / max(100vw, 980px) auto repeat-y,
+        linear-gradient(180deg, #cfe9f9 0%, #dcf0fb 45%, #d6edfa 100%) !important;
+}
+html body #categoryModal .category-explorer {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-width: none;
+    margin: 0;
+    overflow: hidden;
+    background: transparent !important; /* anga ya modal inaonekana kupitia ukurasa */
+    box-sizing: border-box;
+}
+html body #categoryModal .category-explorer *,
+html body #categoryModal .category-explorer *::before,
+html body #categoryModal .category-explorer *::after { box-sizing: border-box; }
+html body #categoryModal .category-explorer__header {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 64px;
+    padding: max(10px, env(safe-area-inset-top)) 16px 10px;
+    border-bottom: 1px solid rgba(188, 217, 234, .8);
+    background: rgba(255, 255, 255, .92);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+}
+html body #categoryModal .category-explorer__header h2 {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #0f3b2e;
+    font: 800 18px/1.2 Inter, system-ui, sans-serif;
+    letter-spacing: -.2px;
+}
+html body #categoryModal .category-explorer__header h2::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 5px;
+    height: 22px;
+    border-radius: 3px;
+    background: #f4b400;
+}
+html body #categoryModal .category-explorer__actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+}
+html body #categoryModal .category-explorer__all,
+html body #categoryModal .category-explorer__back {
+    display: inline-flex;
+    min-height: 42px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1.5px solid #bcd9ea;
+    border-radius: 999px;
+    padding: 0 18px;
+    background: #fff;
+    color: #0b6b4f;
+    font: 800 14px/1 Inter, system-ui, sans-serif;
+    cursor: pointer;
+    white-space: nowrap;
+}
+html body #categoryModal .category-explorer__all:hover,
+html body #categoryModal .category-explorer__back:hover { background: #eef8f3; border-color: #18a982; }
+html body #categoryModal .category-explorer__all:focus-visible,
+html body #categoryModal .category-explorer__back:focus-visible {
+    outline: 2px solid #0f8a5f; outline-offset: 2px;
+}
+html body #categoryModal .category-explorer__all[aria-pressed="true"] {
+    border-color: #12946f;
+    background: #12946f;
+    color: #fff;
+}
+html body #categoryModal .category-explorer__back .skh-ico { width: 15px; height: 15px; }
+
+/* ---------- grid ya kategoria (simu: columns 2) ---------- */
+html body #categoryModal #catGridContainer.cat-grid {
+    display: grid !important;
+    flex: 1 1 auto !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-auto-rows: max-content !important;
+    align-content: start !important;
+    align-items: stretch !important;
+    gap: 14px 12px !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 16px 14px max(28px, env(safe-area-inset-bottom)) !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    background: transparent !important;
+}
+html body #categoryModal #catGridContainer > :not(.cat-box) { grid-column: 1 / -1 !important; }
+html body #categoryModal #catGridContainer > :not(.cat-box) {
+    margin: 4px 2px 0 !important;
+    border-bottom: 1px solid rgba(147, 197, 228, .65) !important;
+    padding: 0 2px 8px !important;
+    background: transparent !important;
+    color: #0b4a38 !important;
+    font: 800 15px/1.25 Inter, system-ui, sans-serif !important;
+    letter-spacing: .3px;
+}
+
+/* ---------- kadi ya kategoria: nyeupe, picha kubwa, jina bold ---------- */
+html body #categoryModal #catGridContainer > .cat-box {
+    display: flex !important;
+    width: auto !important;
+    max-width: none !important;
+    justify-self: stretch !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    flex: none !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 9px !important;
+    overflow: hidden !important;
+    border: 1px solid #e1edf3 !important;
+    border-radius: 18px !important;
+    padding: 10px 10px 12px !important;
+    background: #ffffff !important;
+    box-shadow: 0 4px 14px rgba(22, 35, 107, .08) !important;
+    cursor: pointer;
+    transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+html body #categoryModal #catGridContainer > .cat-box:hover {
+    transform: translateY(-2px);
+    border-color: #b9dcc9 !important;
+    box-shadow: 0 10px 24px rgba(22, 35, 107, .14) !important;
+}
+html body #categoryModal #catGridContainer > .cat-box:focus-visible {
+    outline: 2px solid #0f8a5f; outline-offset: 3px;
+}
+html body #categoryModal #catGridContainer > .cat-box.is-active {
+    border-color: #18a982 !important;
+    box-shadow: 0 0 0 2px rgba(24, 169, 130, .22), 0 8px 20px rgba(22, 35, 107, .12) !important;
+}
+/* fremu ya picha: ukubwa mmoja (4:3) kwa kadi zote, picha nzima (contain) */
+html body #categoryModal #catGridContainer > .cat-box .cat-icon {
+    position: relative !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-width: none !important;
+    flex: 0 0 auto !important;
+    aspect-ratio: 4 / 3 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    border-radius: 12px !important;
+    background: linear-gradient(180deg, #d9eefb 0%, #eef7fd 100%) !important;
+    box-shadow: none !important;
+    line-height: 0 !important;
+}
+html body #categoryModal #catGridContainer > .cat-box .cat-icon.skh-cat-photo img {
+    position: absolute !important;
+    inset: 0 !important;
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    object-fit: contain !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+}
+/* ikoni ya zamani (hakuna picha) ibaki kwenye fremu ile ile — ukubwa usibadilike */
+html body #categoryModal #catGridContainer > .cat-box .cat-icon:not(.skh-cat-photo) {
+    display: grid !important;
+    place-items: center !important;
+    font-size: 40px !important;
+    line-height: 1 !important;
+}
+/* tiki kwenye kadi iliyochaguliwa */
+html body #categoryModal #catGridContainer > .cat-box.is-active .cat-icon.skh-cat-photo::after {
+    content: "";
+    position: absolute;
+    top: 8px; right: 8px;
+    z-index: 2;
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    background: #18a982 url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>") center/14px 14px no-repeat;
+    box-shadow: 0 2px 6px rgba(15, 44, 70, .28);
+}
+/* picha bado inakuja / ilishindikana: fremu ile ile, herufi kubwa katikati */
+html body #categoryModal #catGridContainer > .cat-box .cat-icon .skh-photo-pending {
+    position: absolute !important;
+    inset: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 6px !important;
+    background: linear-gradient(160deg, #e3f2fb, #f2f9fd) !important;
+}
+html body #categoryModal #catGridContainer .skh-img-fallback-letter {
+    display: grid !important;
+    place-items: center !important;
+    width: 54px !important;
+    height: 54px !important;
+    border: 1px solid #cfe6da !important;
+    border-radius: 50% !important;
+    background: #fff !important;
+    color: #0b6b4f !important;
+    font: 800 24px/1 Inter, system-ui, sans-serif !important;
+    box-shadow: 0 3px 10px rgba(22, 35, 107, .12) !important;
+}
+html body #categoryModal #catGridContainer .skh-photo-pending-note {
+    color: #54707f !important;
+    font: 700 11px/1.2 Inter, system-ui, sans-serif !important;
+}
+html body #categoryModal #catGridContainer > .cat-box .cat-icon.skh-img-fallback {
+    display: grid !important;
+    place-items: center !important;
+}
+/* jina: bold, katikati, halikatwi kamwe (mistari 2–3 inakubaliwa) */
+html body #categoryModal #catGridContainer > .cat-box .cat-name {
+    flex: 1 1 auto !important;
+    min-height: 2.6em !important;
+    margin: 0 !important;
+    padding: 1px 4px 0 !important;
+    overflow: visible !important;
+    color: #0f3b2e !important;
+    font: 800 13.5px/1.3 Inter, system-ui, sans-serif !important;
+    text-align: center !important;
+    text-transform: none !important;
+    overflow-wrap: break-word !important;
+}
+/* ---------- tablet: columns 3 ---------- */
+@media (min-width: 600px) {
+    html body #categoryModal #catGridContainer.cat-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 16px !important;
+        padding: 20px 18px 32px !important;
+    }
+    html body #categoryModal #catGridContainer > .cat-box .cat-name { font-size: 14.5px !important; }
+}
+/* ---------- desktop ndogo: columns 4, ukurasa kama kadi iliyopangwa katikati ---------- */
+@media (min-width: 900px) {
+    html body #categoryModal { padding: 20px !important; }
+    html body #categoryModal .category-explorer {
+        width: min(1180px, 100%);
+        height: min(900px, 100%);
+        margin: auto;
+        border: 1px solid rgba(255, 255, 255, .9);
+        border-radius: 24px;
+        box-shadow: 0 24px 64px rgba(27, 73, 92, .25);
+    }
+    html body #categoryModal .category-explorer__header { min-height: 68px; padding: 12px 22px; }
+    html body #categoryModal .category-explorer__header h2 { font-size: 21px; }
+    html body #categoryModal #catGridContainer.cat-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        gap: 18px !important;
+        padding: 22px 22px 34px !important;
+    }
+}
+/* ---------- desktop kubwa: columns 5 (kama reference iliyokubaliwa) ---------- */
+@media (min-width: 1150px) {
+    html body #categoryModal #catGridContainer.cat-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    html body #categoryModal #catGridContainer > .cat-box { transition: none !important; }
+    html body #categoryModal #catGridContainer > .cat-box:hover { transform: none !important; }
+}
+
+#categoryStrip .cps-open-explorer {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+#categoryStrip .cps-open-explorer:focus-visible {
+    outline: 2px solid #16885F;
+    outline-offset: 4px;
+    border-radius: 4px;
+}

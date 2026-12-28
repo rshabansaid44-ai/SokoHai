@@ -1,4 +1,4 @@
-// ============================================================
+﻿// ============================================================
 // SOKOHAI SERVICE WORKER  [R15 2026-11-13]
 // Updates first, offline second, private data never:
 //  - only same-origin GET requests are handled; everything else (Firebase, payments,
@@ -17,7 +17,21 @@ const IMMUTABLE_RE = /(?:^\/css\/sokohai-bundle-\d+\.[a-f0-9]{8,}\.css$|^\/js\/s
 const NEVER_RE = /^\/admin(?:\/|$)|\/__fn|\/__auth|\/__fs|\/api\/|pesapal|token|auth|checkout|wallet/i;   // [ADMIN PORTAL + PREVIEW PROXY] never cache private/backend routes
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}));
+  event.waitUntil(
+    caches.open(CACHE).then(async (c) => {
+      await Promise.all(SHELL.map(async (path) => {
+        try {
+          const res = await fetch(new URL(path, self.location.origin).href);
+          const allowed = path === './index.html'
+            ? shellCacheable(res)
+            : cacheable(res);
+          if (allowed) await c.put(path, res.clone());
+        } catch (_) {
+          // One missing asset must not cancel the remaining shell precache.
+        }
+      }));
+    }).catch(() => {})
+  );
 });
 self.addEventListener('message', (event) => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
@@ -32,6 +46,7 @@ self.addEventListener('activate', (event) => {
 
 function isAppShell(p) { return p === '/' || p === '/index.html' || /^\/(p|s|d|post)\//.test(p); }
 function cacheable(res) { return res && res.ok && res.type === 'basic' && !/no-store|private/i.test(res.headers.get('Cache-Control') || ''); }
+function shellCacheable(res) { return res && res.ok && res.type === 'basic'; }
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -40,10 +55,12 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || NEVER_RE.test(url.pathname + url.search)) return;   // network only
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).then((res) => {
-        // [SEO 2026-11-21] only the APP SHELL is stored as ./index.html. Static public pages (/privacy.html, /bidhaa/...,
-        // /soko/...) are separate documents; storing them as index.html would replace the offline app with that page.
-        if (cacheable(res) && isAppShell(url.pathname)) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)).catch(() => {}); }
+      fetch(req).then(async (res) => {
+        // Only the app shell may bypass no-store so the last good shell remains available offline.
+        if (shellCacheable(res) && isAppShell(url.pathname)) {
+          const copy = res.clone();
+          try { const c = await caches.open(CACHE); await c.put('./index.html', copy); } catch (_) {}
+        }
         return res;
       }).catch(() => caches.match('./index.html').then((r) => r || caches.match('./offline.html')))
     );
@@ -104,3 +121,5 @@ self.addEventListener('notificationclick', (event) => {
     return self.clients.openWindow(url.href);
   }));
 });
+
+

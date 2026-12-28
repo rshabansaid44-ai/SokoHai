@@ -1,6 +1,6 @@
-/**
+﻿/**
  * tools/test_services_contract_part4.mjs
- * PART 4 — SERVICES SYSTEM contract.
+ * PART 4 â€” SERVICES SYSTEM contract.
  *
  * Kasoro kuu zilizorekebishwa (na zinazozuiwa kurudi):
  *  1) Fomu halisi ya kuchapisha huduma huhifadhi `groupType` (physical/online/food/rental),
@@ -12,15 +12,18 @@
  * Endesha: node tools/test_services_contract_part4.mjs
  */
 import fs from 'node:fs';
+// [LISTING VISIBILITY 2026-12-25] the eligibility rule moved into one shared module so that
+// feed, search, profile and dashboard cannot drift apart. The bootstrap now re-exports it.
+import { serviceEligible as lvServiceEligible, driverEligible as lvDriverEligible, listingVisible as lvListingVisible } from '../shared/listing-visibility-core.mjs';
 
 let passed = 0, failed = 0;
 const fails = [];
 function ok(name, cond, extra) {
   if (cond) { passed++; console.log(`  PASS  ${name}`); }
-  else { failed++; fails.push(name); console.log(`  FAIL  ${name}${extra !== undefined ? ' → ' + extra : ''}`); }
+  else { failed++; fails.push(name); console.log(`  FAIL  ${name}${extra !== undefined ? ' â†’ ' + extra : ''}`); }
 }
 function t(name, fn) {
-  try { fn(); } catch (e) { failed++; fails.push(name); console.log(`  FAIL  ${name} → ${e.message}`); }
+  try { fn(); } catch (e) { failed++; fails.push(name); console.log(`  FAIL  ${name} â†’ ${e.message}`); }
 }
 
 const read = p => fs.readFileSync(new URL('../' + p, import.meta.url), 'utf8');
@@ -53,14 +56,17 @@ sandbox.skh.cardIcon = () => '';
 sandbox.skh.skhEscape = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 load([
   sliceFn(bootstrap, 'skh.serviceMode = function'),
-  sliceFn(bootstrap, 'skh.serviceEligible = function'),
   sliceFn(bootstrap, 'skh.cardServiceInfoRow = function'),
   sliceFn(bootstrap, 'skh.listingTrust = function')
 ].join('\n'));
 
 const skh = sandbox.skh;
+// [LISTING VISIBILITY 2026-12-25] wire the sandbox from the REAL shared module.
+skh.serviceEligible = lvServiceEligible;
+skh.driverEligible = lvDriverEligible;
+skh.listingVisible = (item, opts) => lvListingVisible(item, Object.assign({ productEligible: sandbox.skh.productEligible }, opts));
 
-console.log('\n§1 skh.serviceMode — groupType (fomu ya sasa) na section (data ya zamani)');
+console.log('\nÂ§1 skh.serviceMode â€” groupType (fomu ya sasa) na section (data ya zamani)');
 t('groupType online/physical zinatambulika', () => {
   ok("groupType:'online'", skh.serviceMode({ groupType: 'online' }) === 'online');
   ok("groupType:'physical'", skh.serviceMode({ groupType: 'physical' }) === 'physical');
@@ -78,7 +84,7 @@ t('groupType nyingine hazibuniwi', () => {
 t('online:true inabaki kama fallback', () => ok('online:true', skh.serviceMode({ online: true }) === 'online'));
 t('case/nafasi hazizuii', () => ok("' ONLINE '", skh.serviceMode({ groupType: ' ONLINE ' }) === 'online'));
 
-console.log('\n§2 skh.serviceEligible — huduma inaonekana sokoni?');
+console.log('\nÂ§2 skh.serviceEligible â€” huduma inaonekana sokoni?');
 t('hati za zamani (bila status) zinaonekana', () => ok('{} -> true', skh.serviceEligible({}) === true));
 t("'active' na 'published' zinaonekana", () => ok('active/published', skh.serviceEligible({ status: 'active' }) === true && skh.serviceEligible({ status: 'published' }) === true));
 t('zilizosimamishwa hazionekani', () => {
@@ -93,7 +99,7 @@ t('alama za uondoaji zinatosha', () => {
 });
 t('hakuna data -> haionekani', () => ok('null -> false', skh.serviceEligible(null) === false));
 t('UPATIKANAJI wa huduma HAUSIKI eligibility (maana tofauti)', () => {
-  // availabilityStatus ya huduma ni available/available_today/appointment_required —
+  // availabilityStatus ya huduma ni available/available_today/appointment_required â€”
   // si hali ya uchapishaji. Isizui huduma kuonekana.
   ok("appointment_required -> true", skh.serviceEligible({ status: 'active', availabilityStatus: 'appointment_required' }) === true);
   ok("available_today -> true", skh.serviceEligible({ status: 'active', availabilityStatus: 'available_today' }) === true);
@@ -102,7 +108,7 @@ t('productEligible HAITUMIKI kwa huduma (channels/saleMode zingefuta zote)', () 
   ok('serviceEligible ni tofauti', bootstrap.includes('skh.serviceEligible = function') && !/skh\.serviceEligible *= *skh\.productEligible/.test(bootstrap));
 });
 
-console.log('\n§3 Kadi ya huduma: eneo + mode (data halisi)');
+console.log('\nÂ§3 Kadi ya huduma: eneo + mode (data halisi)');
 t('cardServiceInfoRow inaonyesha eneo na mode kwa groupType', () => {
   const html = skh.cardServiceInfoRow({ groupType: 'online', location: 'Mikocheni, DSM' });
   ok('ina eneo', html.includes('Mikocheni, DSM'), html.slice(0, 120));
@@ -121,7 +127,7 @@ t('cardServiceInfoRow haibuni mode isiyojulikana', () => {
 t('ServicePostCard inatumia cardServiceInfoRow', () => ok('wiring', /skh\.ServicePostCard = function[\s\S]{0,900}cardServiceInfoRow\(data\)/.test(bootstrap)));
 t('kadi ya huduma ina darasa lake (haichanganywi na bidhaa)', () => ok('skh-card--service', bootstrap.includes('skh-card--service')));
 
-console.log('\n§4 Verification: provider asiyethibitishwa haonyeshwi kama amethibitishwa');
+console.log('\nÂ§4 Verification: provider asiyethibitishwa haonyeshwi kama amethibitishwa');
 t('services: providerVerified!==true haitoi beji ya provider', () => {
   skh.trustActive = () => false;
   ok('hakuna trust', skh.listingTrust({}, 'services') === '');
@@ -134,7 +140,7 @@ t('trust ya akaunti inatumika tu ikiwa iko hai', () => {
   skh.trustActive = () => false;
 });
 
-console.log('\n§5 Provider: kusimamisha / kuchapisha huduma');
+console.log('\nÂ§5 Provider: kusimamisha / kuchapisha huduma');
 t('skhSetServicePublication ipo na inakataa hali isiyojulikana', () => {
   ok('imefungwa', hub.includes('window.skhSetServicePublication = async function'));
   ok("inaruhusu draft/published pekee", /if \(\['draft', 'published'\]\.indexOf\(state\) === -1\) return;/.test(hub));
@@ -157,12 +163,12 @@ t('orodha ya Huduma Zangu ina vitendo: Angalia / Chapisha-Simamisha / Futa', () 
   ok('beji ya Imezimwa', block.includes('Imezimwa'));
 });
 
-console.log('\n§6 Kuchujwa kwa huduma zilizosimamishwa (uso wa mnunuzi)');
-t('feed ya Huduma inachuja', () => ok('paint filter', /if \(collectionToFetch === 'services'\) rows = rows\.filter\(skh\.serviceEligible\)/.test(bootstrap)));
-t('ukurasa wa nyumbani (all) unachuja huduma', () => ok('all feed', /item\.collectionName === 'services'\) return typeof skh\.serviceEligible !== 'function' \|\| skh\.serviceEligible\(item\)/.test(bootstrap))); // aligned to main's equivalent guard (pre-existing drift; behavior unchanged)
-t('utafutaji wa katalogi unachuja huduma', () => ok('catalog search', /col === 'services' && typeof skh\.serviceEligible === 'function' && !skh\.serviceEligible\(it\)/.test(bootstrap)));
+console.log('\nÂ§6 Kuchujwa kwa huduma zilizosimamishwa (uso wa mnunuzi)');
+t('feed ya Huduma inachuja', () => ok('paint filter', /rows\s*=\s*rows\.filter\(d\s*=>\s*typeof skh\.listingVisible !== 'function'\s*\|\|\s*skh\.listingVisible\(d\)\s*\)/.test(bootstrap)));
+t('ukurasa wa nyumbani (all) unachuja huduma', () => ok('all feed', /filteredData = \(filteredData \|\| \[\]\)\.filter\(d => !d \|\| typeof skh\.listingVisible !== 'function' \|\| skh\.listingVisible\(d\)\)/.test(bootstrap)));
+t('utafutaji wa katalogi unachuja huduma', () => ok('catalog search', /typeof skh\.listingVisible === 'function' && !skh\.listingVisible\(it\)/.test(bootstrap)));
 t('gundua/gumzo unachuja huduma', () => ok('chat discovery', chatFeed.includes("cols[i] === 'services'") && chatFeed.includes('serviceEligible')));
-t('utafutaji wa haraka (23-smart-search) unachuja huduma', () => ok('smart search', smartSearch.includes("kind === 'services'") && smartSearch.includes('serviceEligible')));
+t('utafutaji wa haraka (23-smart-search) unachuja huduma', () => ok('smart search', /typeof window\.skh\.listingVisible === 'function' && !window\.skh\.listingVisible\(it\)/.test(smartSearch)));
 t('kiungo cha zamani cha huduma iliyosimamishwa hakionyeshi kitu kwa mteja', () => {
   ok('guard ipo', product.includes("colName === 'services' && typeof skh.serviceEligible === 'function'"));
   ok('mmiliki anaona (preview)', /isOwnerViewS/.test(product) && /found\.userId === meUidS/.test(product));
@@ -174,7 +180,7 @@ t('ujumbe wa "haipatikani" upo katika lugha zote mbili', () => {
   ok('Kiswahili', /haipatikani tena/i.test(line));
 });
 
-console.log('\n§7 Fomu ya huduma: bei na upatikanaji zinakusanywa (hakuna kubuni)');
+console.log('\nÂ§7 Fomu ya huduma: bei na upatikanaji zinakusanywa (hakuna kubuni)');
 t('fomu ina pricingModel, availability na travel', () => {
   ok('servPricingModel', formHtml.includes('id="servPricingModel"'));
   ok('servAvailability', formHtml.includes('id="servAvailability"'));
@@ -191,7 +197,7 @@ t('bei inahitajika isipokuwa makadirio/inajadiliwa', () => {
   ok('validation ipo', /priceRequired && price <= 0/.test(roles));
 });
 
-console.log('\n§8 Regression: tabia ya bei ya huduma haijabadilika');
+console.log('\nÂ§8 Regression: tabia ya bei ya huduma haijabadilika');
 const logic = await import('../js/app/39-showcase-logic.js');
 t('psServicePriceLabel: fixed/hourly/quotation/legacy', () => {
   ok('fixed -> bei kamili', logic.psServicePriceLabel({ pricingModel: 'fixed', price: 50000 }) === 'TSh 50,000');
@@ -216,11 +222,11 @@ t('psSpecRows: mstari wa Mpangilio hutoka kwenye mode halisi', () => {
   ok('food -> hakuna mstari wa mpangilio', !food.some(r => r && r.value === 'Mtandaoni'));
 });
 t('bidhaa haziguswi na mabadiliko haya', () => {
-  ok('productEligible bado inatumika', bootstrap.includes('rows.filter(skh.productEligible)'));
+  ok('productEligible bado inatumika (sasa kupitia dispatcher)', /return lvListingVisible\(item, \{ productEligible: productEligible \}\);/.test(bootstrap));
   ok('productEligible haijaunganishwa na serviceEligible', !/skh\.productEligible = skh\.serviceEligible/.test(bootstrap));
 });
 
-console.log('\n§9 Maombi ya huduma: hakuna ombi kwa huduma isiyopo');
+console.log('\nÂ§9 Maombi ya huduma: hakuna ombi kwa huduma isiyopo');
 t('skhNegoFormOpen inakagua eligibility KABLA ya kuunda mazungumzo', () => {
   const f = read('js/app/38-negotiation-form.js');
   const iGuard = f.indexOf('serviceEligible');
@@ -242,7 +248,7 @@ t('bei/idadi/kwa huduma zinahitajika kabla ya kutuma', () => {
   ok('unitPrice required', /key: 'unitPrice'[\s\S]{0,200}required: true/.test(f));
 });
 
-console.log('\n§10 Sehemu za huduma (tabs) zinaendelea kuchuja kwa section || groupType');
+console.log('\nÂ§10 Sehemu za huduma (tabs) zinaendelea kuchuja kwa section || groupType');
 t('chujio cha feed kinasoma section na groupType', () => {
   ok('section || groupType', /const sec = \(\(data\.section \|\| data\.groupType\) \|\| ''\)\.toLowerCase\(\)/.test(bootstrap));
   ok('linalinganishwa na activeServiceSection', /sec === String\(skh\.activeServiceSection\)\.toLowerCase\(\)/.test(bootstrap));

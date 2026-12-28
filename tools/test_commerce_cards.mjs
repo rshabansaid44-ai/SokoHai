@@ -22,6 +22,22 @@ const start = boot.indexOf("// Ikoni ndogo ya SVG (stroke)");
 const end = boot.indexOf('skh.renderFeedUI = function');
 if (start < 0 || end < 0) { console.error('Alama za kadi hazikupatikana'); process.exit(1); }
 const cardCode = boot.slice(start, end).replace(/import[^\n]*\n/g, '');
+// [2026-12-25] The card block references identifiers that arrive through the
+// bootstrap's own `import` lines, which we strip above so the snippet can be
+// evaluated standalone. Provide the ones it actually reads; otherwise the eval
+// dies with `ReferenceError: LV_REMOVED_STATUSES is not defined`.
+const CARD_GLOBALS = {
+  LV_REMOVED_STATUSES: ['removed', 'deleted', 'suspended', 'archived', 'rejected', 'unpublished', 'withdrawn', 'inactive'],
+  LV_TRANSPORT_COLLECTIONS: ['drivers', 'transport', 'vehicles'],
+  lvLifecycleVisible: () => true,
+  lvServiceEligible: () => true,
+  lvDriverEligible: () => true,
+  lvListingVisible: () => true,
+  lvCollectionOf: (x) => x.collectionName,
+  // the card code calls skh.resolveOwnerId; the test's window.skh is a bare
+  // stub, so the identity resolver has to be supplied the same way.
+  resolveOwnerId: (d) => (d && (d.ownerId || d.sellerId || d.providerId || d.driverId || d.uid || d.authorId)) || ''
+};
 
 const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>',
     { url: 'http://localhost/', runScripts: 'dangerously' });
@@ -43,7 +59,11 @@ window.SKH_ICONS = {
     save: '<svg viewBox="0 0 24 24" fill="currentColor"></svg>'
 };
 window.eval(icons);
+Object.assign(window, CARD_GLOBALS);
 window.eval(cardCode);
+// The evaluated bootstrap block REPLACES window.skh, so the globals above must
+// be re-applied to the object the test actually uses.
+Object.assign(window.skh, CARD_GLOBALS);
 const skh = window.skh;
 
 let pass = 0, fail = 0;

@@ -7,7 +7,10 @@ import androidx.lifecycle.MutableLiveData
 import androidx.core.net.toUri
 import androidx.lifecycle.map
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -283,5 +286,189 @@ class AuthRepository @Inject constructor(
             Result.failure(e)
         }
     }
+    // =========================================================================
+    // [GOOGLE SIGN-IN 2026-12-25] AKAUNTI MOJA KWA BARUA PEPE — ANDROID
+    // -------------------------------------------------------------------------
+    // Awali faili hii lilikuwa na barua-pepe+nenosiri PEKEE. Hakukuwa na
+    // GoogleAuthProvider, hakukuwa na linkWithCredential, na hakukuwa na njia
+    // ya Google. Mtumiaji wa Android asiingia kwa Google kabisa.
+    //
+    // SHERIA (sawa na tovuti, shared/identity-core.mjs):
+    //   1. Kama barua pepe tayari ipo kwa njia nyingine — HAUNDWI akaunti ya
+    //      pili. Mtumiaji anathibitisha umiliki (nenosiri yake) kisha
+    //      linkWithCredential huunganisha Google kwenye AKAUNTI YAIYO.
+    //   2. Kama utambulisho wa Google tayari umeunganishwa mahali popengine
+    //      (nakala ya zamani) — akaunti yenye data HAIBADILISHIKI; mgongano
+    //      huripotiwa. Hakuna kuunganisha, hakuna kufuta, hakuna kubadilisha UID.
+    //   3. UID za watumiaji waliopo HAZIBADILISHIKI.
+    // =========================================================================
+
+    /** Matokeo ya majaribio ya kuingia kwa Google. */
+    sealed class GoogleSignInOutcome {
+        /** Umeingia. linked = true kama Google iliongezwa kwenye akaunti iliyopo. */
+        data class SignedIn(val user: FirebaseUser, val linked: Boolean) : GoogleSignInOutcome()
+        /** Barua pepe tayari ipo: mtumiaji lazima athibitishe umiliki kwanza. */
+        data class NeedsOwnershipProof(val email: String, val idToken: String) : GoogleSignInOutcome()
+        /** Nakala ya zamani: akaunti yenye data imebaki, mgongano umeripotiwa. */
+        data class ConflictReported(val email: String) : GoogleSignInOutcome()
+    }
+
+    private fun errorCodeOf(e: Throwable): String {
+        return (e as? FirebaseAuthException)?.errorCode ?: e.javaClass.simpleName
+    }
+
+    /**
+     * Ingia kwa Google.
+     *
+     * @param idToken tokeni ya Google kutoka Credential Manager
+     *   (GetGoogleCredential(...).id / GoogleIdTokenCredential.idToken).
+     * @return NeedsOwnershipProof kama barua pepe tayari ipo — mtumiaji lazima
+     *   ajibu kwa signInWithPasswordThenLinkGoogle.
+     */
+    suspend fun signInWithGoogle(idToken: String): Result<GoogleSignInOutcome> {
+        _isLoading.postValue(true)
+        _authError.postValue(null)
+
+        return try {
+            val credential = GoogleAuthProvider.getCredential(idToken, null)
+            val result = firebaseAuth.signInWithCredential(credential).await()
+            val user = result.user!!
+            // Unda-au-unganisha wasifu. KAMWE si kuandika upya kutoka mwanzo.
+            createOrUpdateProfileForGoogle(user)
+            _isLoading.postValue(false)
+            Result.success(GoogleSignInOutcome.SignedIn(user, linked = false))
+        } catch (e: FirebaseAuthUserCollisionException) {
+            // KOSA LA "BARUA PEPE HII TAYARI IPO".
+            // Hatua: LINK_TO_EXISTING, na uthibitisho wa umiliki ni LAZIMA.
+            val decision = GoogleAuthCore.planFor(
+                GoogleAuthCore.ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL,
+                e.email
+            )
+            _isLoading.postValue(false)
+            _authError.postValue(GoogleAuthCore.messageFor(decision.messageKey))
+            Log.w("AuthRepository", "Barua pepe tayari ipo - inahitaji uthibitisho wa umiliki kabla ya kuunganisha Google")
+            // HAKUNA createUserWithEmailAndPassword hapa. HAKUNA akaunti ya pili.
+            Result.success(GoogleSignInOutcome.NeedsOwnershipProof(decision.email, idToken))
+        } catch (e: Exception) {
+            _isLoading.postValue(false)
+            val code = errorCodeOf(e)
+            val decision = GoogleAuthCore.planFor(code, null)
+            _authError.postValue(GoogleAuthCore.messageFor(decision.messageKey))
+            Log.e("AuthRepository", "Kuingia kwa Google kumeshindikana ($code)", e)
+            if (decision.plan == GoogleAuthCore.Plan.CONFLICT_REPORT) {
+                // Akaunti yenye data imebaki. Ripoti tu.
+                Result.success(GoogleSignInOutcome.ConflictReported(decision.email))
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Unganisha Google kwenye akaunti ALIYOINGIA sasa.
+     *
+     * Uthibitisho wa umiliki UMETIMIWA kwa kuwa mtumiaji tayari yuko ndani
+     * ya akaunti hii - ndiyo maana hatua hii haihitaji nenosiri.
+     */
+    suspend fun linkGoogleToCurrentAccount(idToken: String): Result<GoogleSignInOutcome> {
+        val user = firebaseAuth.currentUser
+            ?: return Result.failure(IllegalStateException("Hakuna mtumiaji aliyeingia"))
+        _isLoading.postValue(true)
+        _authError.postValue(null)
+
+        return try {
+            user.linkWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+            createOrUpdateProfileForGoogle(user)
+            _isLoading.postValue(false)
+            Result.success(GoogleSignInOutcome.SignedIn(user, linked = true))
+        } catch (e: Exception) {
+            _isLoading.postValue(false)
+            val code = errorCodeOf(e)
+            val decision = GoogleAuthCore.planFor(code, null)
+            _authError.postValue(GoogleAuthCore.messageFor(decision.messageKey))
+            Log.e("AuthRepository", "Kuunganisha Google kumeshindikana ($code)", e)
+            if (decision.plan == GoogleAuthCore.Plan.CONFLICT_REPORT) {
+                Result.success(GoogleSignInOutcome.ConflictReported(decision.email))
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Thibitisha umiliki kwa nenosiri, KISHA unganisha Google.
+     *
+     * Hii ndiyo njia kamili ya "Firebase-supported credential linking":
+     *   1. signInWithEmailAndPassword - uthibitisho wa umiliki wa barua hii;
+     *   2. linkWithCredential kwenye akaunti ILIYOINGIA - ndiyo yenye data;
+     *   3. hakuna akaunti mpya, hakuna data iliyohamishwa, hakuna UID iliyobadilika.
+     */
+    suspend fun signInWithPasswordThenLinkGoogle(
+        email: String,
+        password: String,
+        idToken: String
+    ): Result<GoogleSignInOutcome> {
+        _isLoading.postValue(true)
+        _authError.postValue(null)
+
+        return try {
+            // 1. Uthibitisho wa umiliki.
+            val result = firebaseAuth.signInWithEmailAndPassword(
+                GoogleAuthCore.normalizeEmail(email), password
+            ).await()
+            val user = result.user!!
+            // 2. Unganisha Google kwenye akaunti HII (yenye data).
+            user.linkWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+            createOrUpdateProfileForGoogle(user)
+            _isLoading.postValue(false)
+            Result.success(GoogleSignInOutcome.SignedIn(user, linked = true))
+        } catch (e: Exception) {
+            _isLoading.postValue(false)
+            val code = errorCodeOf(e)
+            val decision = GoogleAuthCore.planFor(code, email)
+            _authError.postValue(GoogleAuthCore.messageFor(decision.messageKey))
+            Log.e("AuthRepository", "Uthibitisho wa nenosiri kumeshindikana ($code)", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Unda-au-unganisha wasifu wa mtumiaji wa Google.
+     *
+     * Hutumia SetOptions.merge() - HAINAANDIKI upya kutoka mwanzo, kwa hiyo
+     * data ya zamani (bidhaa, huduma, usafiri, mteja) haipotei. Inaongeza tu:
+     * barua pepe iliyosafishwa na orodha ya mtoa huduma.
+     */
+    private fun createOrUpdateProfileForGoogle(user: FirebaseUser) {
+        val now = System.currentTimeMillis()
+        val email = GoogleAuthCore.normalizeEmail(user.email)
+        val patch = mutableMapOf<String, Any>(
+            "uid" to user.uid,
+            "updatedAt" to now
+        )
+        if (email.isNotEmpty()) {
+            patch["normalizedEmail"] = email
+            patch["email"] = email
+        }
+        user.displayName?.let { if (it.isNotBlank()) patch["fullName"] = it; patch["displayName"] = it }
+        user.photoUrl?.let { patch["photoURL"] = it.toString() }
+
+        // linkedProviders ni orodha ya KUONGEZA tu. Inasoma kwanza ili isifute
+        // mtoa mwingine aliyopo (mfano barua pepe + nenosiri).
+        val ref = firestore.collection("users").document(user.uid)
+        firestore.runTransaction { tx ->
+            val snap = tx.get(ref)
+            val existing = if (snap.exists()) {
+                (snap.data?.get("linkedProviders") as? List<*>)
+                    ?.mapNotNull { it as? String } ?: emptyList()
+            } else emptyList()
+            val merged = (existing + "google.com").distinct()
+            tx.set(ref, patch + mapOf("linkedProviders" to merged), SetOptions.merge())
+        }.addOnFailureListener { e ->
+            // Kosa la kuandika wasifu HALIFUTI akaunti wala data.
+            Log.e("AuthRepository", "Wasifu wa Google haujaongezwa (akaunti iko salama)", e)
+        }
+    }
+
 }
 

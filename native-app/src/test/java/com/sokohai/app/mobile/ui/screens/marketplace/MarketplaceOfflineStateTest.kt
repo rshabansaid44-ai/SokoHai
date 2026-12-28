@@ -1,10 +1,13 @@
-package com.sokohai.app.mobile.ui.screens.marketplace
+﻿package com.sokohai.app.mobile.ui.screens.marketplace
 
 import android.webkit.WebSettings
 import com.sokohai.app.mobile.data.model.Product
 import com.sokohai.app.mobile.ui.web.isTrustedMarketplaceUrl
 import com.sokohai.app.mobile.ui.web.marketplaceShouldReserveNoticeSpace
 import com.sokohai.app.mobile.ui.web.marketplaceWebCacheMode
+import com.sokohai.app.mobile.ui.web.marketplaceBundledAssetPath
+import com.sokohai.app.mobile.ui.web.marketplaceBundledMimeType
+import com.sokohai.app.mobile.ui.web.marketplaceBundledTextEncoding
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -106,4 +109,38 @@ class MarketplaceOfflineStateTest {
         assertFalse(isTrustedMarketplaceUrl("https://preview.sokohai.test/catalog", "https://preview.sokohai.test/index.html", true))
         assertFalse(isTrustedMarketplaceUrl("http://www.sokohai.com/catalog", configured, true))
     }
-}
+
+    @Test
+    fun bundledAssetPathMapsShellAndStaticFiles() {
+        val origin = "https://sokohai.com/index.html"
+        assertEquals("index.html", marketplaceBundledAssetPath("https://sokohai.com/", origin, true))
+        assertEquals("css/app.css", marketplaceBundledAssetPath("https://sokohai.com/css/app.css", origin, false))
+        assertEquals("js/app.js", marketplaceBundledAssetPath("https://sokohai.com/js/app.js", origin, false))
+        assertEquals("index.html", marketplaceBundledAssetPath("https://sokohai.com/products/123", origin, true))
+        assertEquals("img/logo.png", marketplaceBundledAssetPath("https://sokohai.com/img/logo.png", origin, false))
+    }
+
+    @Test
+    fun bundledAssetPathRejectsUntrustedOriginsTraversalAndPrivateSurfaces() {
+        val origin = "https://sokohai.com/index.html"
+        assertNull(marketplaceBundledAssetPath("https://evil.example/css/app.css", origin, false))
+        assertNull(marketplaceBundledAssetPath("https://admin.sokohai.com/index.html", origin, true))
+        assertNull(marketplaceBundledAssetPath("https://sokohai.com/%2e%2e/secrets", origin, true))
+        assertNull(marketplaceBundledAssetPath("https://sokohai.com/a/../secrets", origin, true))
+        assertNull(marketplaceBundledAssetPath("https://sokohai.com/admin/login", origin, true))
+        assertNull(marketplaceBundledAssetPath("https://sokohai.com/downloads/app.apk", origin, false))
+        assertNull(marketplaceBundledAssetPath("https://sokohai.com/__fn/action", origin, false))
+        assertNull(marketplaceBundledAssetPath("https://sokohai.com/api/data", origin, false))
+    }
+
+    @Test
+    fun bundledMimeTypesCoverShellAssets() {
+        assertEquals("text/html", marketplaceBundledMimeType("index.html"))
+        assertEquals("text/css", marketplaceBundledMimeType("css/app.css"))
+        assertEquals("application/javascript", marketplaceBundledMimeType("js/app.js"))
+        assertEquals("image/png", marketplaceBundledMimeType("img/logo.png"))
+        assertEquals("font/woff2", marketplaceBundledMimeType("fonts/app.woff2"))
+        assertEquals("UTF-8", marketplaceBundledTextEncoding("index.html"))
+        assertNull(marketplaceBundledTextEncoding("img/logo.png"))
+    }}
+

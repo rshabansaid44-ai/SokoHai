@@ -74,9 +74,32 @@ const declMap = {};
 // httpsCallable iwe na tabia ya majaribio (registry ya globalThis.__fnBehaviors).
 declMap.httpsCallable = 'function httpsCallable(_app, name) { return function (data) { var b = globalThis.__fnBehaviors[name]; if (!b) return Promise.resolve({ data: {} }); try { return Promise.resolve(b(data)); } catch (e) { return Promise.reject(e); } }; }';
 const decls = Object.keys(declMap).map(function (k) { return declMap[k]; });
-src = src.replace(/^import[\s\S]*?firebase-functions\.js";\s*$/m, decls.join('\n') + '\n');
+// TUMBO: replace hii ilitumia `[\s\S]*?` ambayo ilifuta KILA KITU kati ya
+// import ya kwanza na ya firebase-functions — pamoja na import za
+// shared/*.mjs zilizomo kati yao (mfano identity-core, assist-session-core).
+// Sasa tunabadilisha import ZINAZOANGALIA gstatic TU, kwa kila mstari.
+src = src.replace(/^import\s*\{[^}]*\}\s*from\s*"https:\/\/www\.gstatic\.com\/firebasejs\/[^\"]*\/firebase-functions\.js";\s*$/m,
+  decls.join('\n') + '\n');
 // Any other CDN import (e.g. firebase-app-check.js) is already declared above.
 src = src.replace(/^import\s*\{[^}]*\}\s*from\s*"https:\/\/[^"]+";\s*$/gm, '');
+// [2026-12-25] Local shared modules (shared/*.mjs) are REAL modules and must
+// keep working. Only the gstatic CDN stubs are removed above; local imports are
+// left untouched so identity-core / assist-session-core / feed-query-core
+// helpers resolve. (The previous broad `from '...'` strip also removed them,
+// which broke every bootstrap test after the identity refactor.)
+const localDeclMap = {
+  // helpers that a bootstrap test may rely on from shared modules
+};
+src = src.replace(/^import\s*\{([^}]*)\}\s*from\s*'\.\.\/\.\.\/shared\/([^']+)'\s*;\s*$/gm,
+  (m, inner, file) => {
+    inner.split(',').forEach(function (n) {
+      n = n.trim(); if (!n) return;
+      const bare = n.split(/\s+as\s+/)[0].trim();
+      const local = n.includes(' as ') ? n.split(/\s+as\s+/)[1].trim() : bare;
+      if (bare && /^[A-Za-z_$][\w$]*$/.test(bare)) localDeclMap[local] = bare;
+    });
+    return m; // keep the real import; it works with Node ESM
+  });
 
 const tmp = path.join(ROOT, 'js', 'app', '_tmp_bootstrap.mjs');
 fs.writeFileSync(tmp, src);

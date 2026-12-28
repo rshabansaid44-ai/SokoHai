@@ -36,10 +36,13 @@ const check = (n, c, d = '') => {
 };
 
 const SHA = 'a'.repeat(64);
+/* [FIREBASE SPARK 2026-12-25] The manifest the card really reads is the one the
+ * release pipeline publishes on GitHub; its `url` is the GitHub Release asset. */
+const RELEASE_ASSET = 'https://github.com/ramadhancripto/SokoHai/releases/download/v1.0.1/sokohai-1.0.1-2.apk';
 const GOOD = {
   packageName: 'com.sokohai.app', versionName: '1.0.1', versionCode: 2, buildType: 'release',
   debuggable: false, file: 'downloads/sokohai-1.0.1-2.apk',
-  url: 'https://sokohai.com/downloads/sokohai-1.0.1-2.apk',
+  url: RELEASE_ASSET,
   sizeBytes: 4867680, sha256: SHA, signerSha256: 'b'.repeat(64), signerDn: 'CN=SokoHai Release Key',
   signingSchemes: ['v2', 'v3'], preparedAt: '2026-12-24T00:00:00.000Z', releaseDate: '2026-12-24'
 };
@@ -49,8 +52,11 @@ const GOOD = {
  * @param {object|null} manifest  response body (null => HTTP 404)
  */
 async function page({ manifest = null, status = null, url = 'https://sokohai.com/', ua = null, search = '', throwFetch = false } = {}) {
+  const requests = [];
   const dom = new JSDOM(
-    `<!doctype html><html><head></head><body>` +
+    `<!doctype html><html><head>` +
+    `<meta name="skh-android-release-manifest" content="https://raw.githubusercontent.com/ramadhancripto/SokoHai/main/downloads/sokohai-android.json">` +
+    `</head><body>` +
     `<div class="sticky-top-section"><div id="hdr"></div></div>` +
     `<main id="content">${CARD_HTML}</main></body></html>`,
     { url: url + search, runScripts: 'outside-only', pretendToBeVisual: true });
@@ -58,6 +64,7 @@ async function page({ manifest = null, status = null, url = 'https://sokohai.com
   if (ua) Object.defineProperty(w.navigator, 'userAgent', { value: ua, configurable: true });
   w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   w.fetch = async (u, o) => {
+    requests.push({ url: String(u), method: (o && o.method) || 'GET' });
     if (throwFetch) throw new Error('offline');
     if (o && o.method === 'HEAD') return { ok: true, status: 200, json: async () => ({}) };
     const code = status !== null ? status : (manifest ? 200 : 404);
@@ -66,6 +73,7 @@ async function page({ manifest = null, status = null, url = 'https://sokohai.com
       json: async () => { if (!manifest) throw new Error('no body'); return manifest; }
     };
   };
+  w.__skhRequests = requests;
   w.eval(SRC);
   await new Promise((r) => setTimeout(r, 60));
   return w;
@@ -96,6 +104,10 @@ const textOf = (w, id) => (w.document.getElementById(id) || {}).textContent || '
   check('published: release date is shown as dd/mm/yyyy', textOf(w, 'skhApkCardMeta').includes('24/12/2026'));
   check('published: signing schemes are shown', textOf(w, 'skhApkCardMeta').includes('saini v2 + v3'));
   check('published: the card is not hidden', !card.hidden);
+  check('published: the manifest is fetched from GitHub raw, never from this host',
+    w.__skhRequests.some((r) => r.url === 'https://raw.githubusercontent.com/ramadhancripto/SokoHai/main/downloads/sokohai-android.json') &&
+    !w.__skhRequests.some((r) => /sokohai\.com\/downloads\//.test(r.url)),
+    w.__skhRequests.map((r) => r.url).join(' | '));
 }
 
 {
@@ -223,8 +235,9 @@ for (const [label, bad] of badManifests) {
 
 {
   const js = SRC;
-  check('js: reads the release manifest, not a hard-coded URL',
-    /downloads\/sokohai-android\.json/.test(js) && !/https?:\/\/[^"'\s]+\.apk/.test(js));
+  check('js: reads the release manifest from GitHub raw, not a hard-coded URL',
+    /https:\/\/raw\.githubusercontent\.com\/ramadhancripto\/SokoHai\/main\/downloads\/sokohai-android\.json/.test(js) &&
+    !/https?:\/\/[^"'\s]+\.apk/.test(js));
   check('js: refuses non-https APK URLs', /protocol === 'https:'/.test(js));
   check('js: inserts manifest values with textContent (no innerHTML from data)',
     !/innerHTML\s*=\s*(rel|raw|manifest|j)\b/.test(js));

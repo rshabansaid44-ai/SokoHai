@@ -328,8 +328,15 @@ skh.onAuthStateChanged(skh.auth, async (user) => {
         if(sidebarPic) sidebarPic.src = user.photoURL || (window.skhAvatarUrl || (() => ''))(user.displayName || ''); // [PRIVACY 2026-11-21] local initials
         
         skh.userUnsubscribe = skh.onSnapshot(skh.doc(skh.db, "users", user.uid), async (docSnap) => {
+            // [UID CONSISTENCY 2026-12-25] LINZI DHIDI YA KUCHANGANYA AKAUNTI:
+            // kama akaunti imebadilika kabla ya snapshot hii kufika, usiweke
+            // data ya mtu wa zamani kwenye `currentUserData`.
+            const _liveUid = (skh.auth && skh.auth.currentUser && skh.auth.currentUser.uid) || '';
+            if (_liveUid && docSnap.id && _liveUid !== docSnap.id) return;
             if(docSnap.exists()) {
-                skh.currentUserData = { docId: docSnap.id, ...docSnap.data() };
+                // `uid` na `docId` zote mbili hujazwa kwa ID halisi ya document,
+                // ili `resolveUserDocId` iwe na cha kulinganisha.
+                skh.currentUserData = { ...docSnap.data(), docId: docSnap.id, uid: docSnap.id };
                 if(sidebarWallet) sidebarWallet.innerText = "TZS " + (skh.currentUserData.walletBalance || 0).toLocaleString();
                 if(sidebarTokens) sidebarTokens.innerText = (skh.currentUserData.tokens || 0).toLocaleString();
                 

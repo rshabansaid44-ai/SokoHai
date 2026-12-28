@@ -20,6 +20,10 @@
    - "Maduka mengine" lazima iwe na wauzaji TOFAUTI.
    ================================================================ */
 import { offerEquivalence } from './39-offer-equivalence.js';
+// [IDENTITY UNIFICATION 2026-12-25] ONE owner resolver, shared with the feed,
+// the cart, chat and the profile screen — so tapping the same seller always
+// opens the same profile no matter which surface you came from.
+import { resolveOwnerId } from '../../shared/identity-core.mjs';
 'use strict';
 
 export const PS_PRODUCT = 'products';
@@ -119,7 +123,13 @@ export function psTitle(p, col) {
 }
 
 export function psSellerId(p) {
-    return (p && (p.userId || p.sellerId || p.ownerId)) || null;
+    // [IDENTITY UNIFICATION 2026-12-25] was `p.userId || p.sellerId || p.ownerId`,
+    // which disagreed with the feed card (`userId || sellerId`), the cart
+    // (`sellerId || userId || ownerId`) and chat (`providerId || sellerId || userId`).
+    // One document carrying two different values therefore opened a different
+    // profile per surface. Now: the same resolver, the same answer, everywhere.
+    const uid = resolveOwnerId(p);
+    return uid || null;
 }
 
 export function psSellerName(p) {

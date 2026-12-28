@@ -953,14 +953,13 @@ import { skh } from './00-bootstrap.js';
         var u = s.currentUser || {};
         var d = s.currentUserData || s.currentUserProfile || {};
 
-        // Kikao cha wakala (assisted): mwanachama ndiye "mimi" kwa maonyesho
-        var assisted = null;
-        try {
-            // [§20 TEST A] Session ya mwanachama ni localStorage sasa; fallback ya sessionStorage.
-            var raw = localStorage.getItem('skh_assist_session') || sessionStorage.getItem('skh_assist_session');
-            if (raw) assisted = JSON.parse(raw);
-        } catch (e) {}
-        if (!assisted && s.assistedMember) assisted = { member: s.assistedMember };
+        // Kikao cha wakala (assisted): mwanachama ndiye "mimi" kwa maonyesho.
+        // [ASSIST IDENTITY 2026-12-25] Tumia TU `skh.assistedMember`, ambayo
+        // inawekwa na 60-identity-layer.js BAADA ya uthibitisho kamili
+        // (agentId == UID ya sasa, muda, na wakala aliyehakikiwa).
+        // Awali hapa palisomwa localStorage moja kwa moja — yaani kikao
+        // kisichothibitishwa kinaweza kuonyesha mwanachama kama "mimi".
+        var assisted = s.assistedMember ? { member: s.assistedMember } : null;
 
         var m = (assisted && (assisted.member || assisted)) || null;
         if (m && (m.uid || m.memberUid)) {

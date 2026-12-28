@@ -61,10 +61,14 @@ if(skh.dpu) {
                     const optImg = skh.getOptimizedImageUrl(data.secure_url);
                     await skh.updateProfile(skh.currentUser, { photoURL: optImg });
                     // [MEDIA PERSIST §10–§12] DP lazima iandikwe kwenye doc la
-                    // Firestore — si Auth profile pekee. Nala kwa sepuleni, users
-                    // docId ni uid (doSignup); fallback hiyo ni muhimu kwa watumiaji
-                    // ambao currentUserData.docId haipo kwa sababu yoyote.
-                    const _userDocId = (skh.currentUserData && skh.currentUserData.docId) || (skh.currentUser && skh.currentUser.uid);
+                    // Firestore — si Auth profile pekee.
+                    // [UID CONSISTENCY 2026-12-25] MPANGILIO UMEBADILIKA: awali
+                    // `docId || uid`; sasa `uid || docId`. ID ya `users/{id}` ni UID
+                    // ya Auth, hivyo UID ndiyo chanzo cha mwishi na `docId` ni
+                    // nakala ya akiba (inaweza kuwa ya akaunti nyingine).
+                    const _userDocId = (typeof skh.canonicalUserDocId === 'function')
+                        ? skh.canonicalUserDocId(skh.currentUser, skh.currentUserData)
+                        : ((skh.currentUser && skh.currentUser.uid) || (skh.currentUserData && skh.currentUserData.docId) || '');
                     if(_userDocId) { 
                         await skh.updateDoc(skh.doc(skh.db, "users", _userDocId), { photoURL: optImg }); 
                     }

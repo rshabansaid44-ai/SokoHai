@@ -174,8 +174,27 @@ function signerDn(der) {
  * main
  * ------------------------------------------------------------------ */
 
+function prepareAndroidWebAssets() {
+  if (SKIP_GRADLE && APK_ARG) return;
+
+  const buildDistScript = 'tools/build_dist.mjs';
+  const syncAndroidAssetsScript = 'tools/sync_android_web_assets.mjs';
+
+  say('Building public web distribution before Android release...');
+  execFileSync(process.execPath, [path.join(ROOT, buildDistScript)], {
+    cwd: ROOT,
+    stdio: 'inherit'
+  });
+
+  say('Synchronizing verified web assets into the Android app...');
+  execFileSync(process.execPath, [path.join(ROOT, syncAndroidAssetsScript)], {
+    cwd: ROOT,
+    stdio: 'inherit'
+  });
+}
 function main() {
   const { name, code, prev } = resolveVersion();
+  prepareAndroidWebAssets();
   const apkPath = gradleBuild(name, code);
 
   const buf = fs.readFileSync(apkPath);

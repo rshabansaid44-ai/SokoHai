@@ -155,8 +155,10 @@
 
     function scoreItem(it, intent) {
         var kind = it.collectionName || 'products';
-        if (kind === 'products' && window.skh && typeof window.skh.productEligible === 'function' && !window.skh.productEligible(it)) return 0;
-        if (kind === 'services' && window.skh && typeof window.skh.serviceEligible === 'function' && !window.skh.serviceEligible(it)) return 0;   // [PART 4]
+        // [LISTING VISIBILITY 2026-12-25] safu MOJA kwa bidhaa, huduma na usafiri.
+        // Zamani usafiri HAUKUJIHUSISHA hapa, hivyo dereva aliyesimamishwa
+        // alibaki kuonekana kwenye search wakati hakuonekani kwenye Usafiri.
+        if (window.skh && typeof window.skh.listingVisible === 'function' && !window.skh.listingVisible(it)) return 0;
         // Product exact/name/brand/model/category/attribute weighting comes from
         // the shared Product Foundation; service/transport retain existing logic.
         var coreProductScore = kind === 'products' && window.skh && typeof window.skh.scoreProduct === 'function'
@@ -226,9 +228,25 @@
         if (E) {
             // [SEARCH-INTEL 2026-11-21] shared engine: typo / plural / synonym / phrase understanding and the
             // documented weighted ranking (shared/search-engine.js). Products still pass the Product Foundation gate.
-            var pool0 = searchPool().filter(function (it) {
-                return (it.collectionName || 'products') !== 'products' || typeof skh.productEligible !== 'function' || skh.productEligible(it);
-            });
+            // [LISTING VISIBILITY 2026-12-25] safu MOJA: bidhaa + huduma + usafiri.
+            // Zamani BIDHAA pekee ndiyo ilipitia lango hili; huduma na usafiri
+            // walipatikana kwenye search hata wakati walikufutwa kutoka kwenye feed.
+            // [FILTER PIPELINE 2026-12-25] KIINGILIO KIMOJA — sawa na feed, wasifu
+            // na dashboard. Bila `structured` matokeo ni sawa kabisa na awali
+            // (lango la listingVisible pekee), lakini sasa kuna njia MOJA
+            // inayosomwa, si `.filter()` ya kibinafsi kila uso.
+            // [FILTER PIPELINE 2026-12-25 — FIX] Awali `catalogFilter(searchPool(), {})`
+            // ilipitiwa `{}` TU, hivyo `opts.structured` ilikuwa `false` na
+            // `filterProducts` HAINGILIWI. Matokeo: search ilipitia `listingVisible`
+            // pekee (sawa na zamani), wakati feed na dashboard zilipitia lango
+            // kamili la `productEligible` + `listingVisible`.
+            // Sasa `structured:true` humpa `catalogFilter` ruhusa ya kutumia
+            // `filterProducts` kwa bidhaa — njia MOJA kwa kila uso.
+            var pool0 = (typeof skh.catalogFilter === 'function')
+                ? skh.catalogFilter(searchPool(), { structured: true })
+                : searchPool().filter(function (it) {
+                    return typeof skh.listingVisible !== 'function' || skh.listingVisible(it);
+                });
             var f = opts.filters || filters;
             var r = E.rank(pool0, query, { userLat: skh.userLat, userLon: skh.userLon, region: skh.filterRegion || null,
                 sort: f.sort || undefined, inStockOnly: f.inStockOnly || undefined, verifiedOnly: f.verifiedOnly || undefined,

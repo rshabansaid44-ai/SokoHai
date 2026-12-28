@@ -114,7 +114,10 @@ document.addEventListener('keydown', e => {
   const getCart = () => { try { return JSON.parse(skh.localStorage.getItem('sokohai_cart')||'[]') || []; } catch(e){ return window.myCart || []; } };
   const price = x => parseFloat(String(x.price ?? x.unitPrice ?? x.cartMeta?.unitPrice ?? 0).replace(/,/g,'')) || 0;
   const qty = x => Math.max(1, parseInt(x.qty || x.quantity || 1));
-  const sellerId = x => x.sellerId || x.userId || x.ownerId || x.cartMeta?.sellerId || 'outside_seller';
+  // [IDENTITY UNIFICATION 2026-12-25] ONE owner resolver (userId first, as in
+  // firestore.rules ownsProduct/ownsByField) instead of a private order that
+  // disagreed with the feed card and the showcase.
+  const sellerId = x => skh.resolveOwnerId(x) || (x.cartMeta && x.cartMeta.sellerId) || 'outside_seller';
   const sellerName = x => x.sellerName || x.ownerName || x.seller || x.cartMeta?.sellerName || 'Seller';
   const selectedCarrier = () => window.smartCartState?.selectedCarrier || null;
 

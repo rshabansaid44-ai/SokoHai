@@ -203,6 +203,22 @@ window.openProduct = async function(id, manualCollection = null) {
                 return;
             }
         }
+        /* [LISTING VISIBILITY 2026-12-25] USAFIRI — kanuni ya kuficha ilikosekana
+           kabisa kwenye ukurasa wa undani. Dereva/malini aliyesimamishwa au
+           kuondolewa aliendelea kufunguka kupitia kiungo cha zamani (mf. /d/<id>)
+           hata kama feed ilimficha. Mmiliki bado anaiona. */
+        if ((colName === 'drivers' || colName === 'transport_profiles' || colName === 'logistics_companies')
+            && typeof skh.driverEligible === 'function' && !skh.driverEligible(found)) {
+            const meUidD = skh.currentUser && skh.currentUser.uid;
+            const isOwnerViewD = !!meUidD && (found.driverId === meUidD || found.userId === meUidD || found.providerId === meUidD || found.ownerId === meUidD || found.uid === meUidD);
+            if (!isOwnerViewD) {
+                if (window.activeProductUnsubscribe) { try { window.activeProductUnsubscribe(); } catch (eUD) {} window.activeProductUnsubscribe = null; }
+                if (typeof skh.forgetListing === 'function') skh.forgetListing(id);
+                alert(T('pd_unavailable', 'Huduma hii ya usafiri haipatikani tena sokoni.'));
+                closeModals();
+                return;
+            }
+        }
         skh.currentOpenProduct = found;
 
         // [BUYER DASHBOARD] Recent view moja kwa user+entity (bounded, central).
@@ -922,8 +938,16 @@ window.toggleFollow = async function() {
             const cardTarget = await skh.getUserCard(targetUid);
             if(!cardTarget.exists()) return;
 
-            const targetDocRef = skh.doc(skh.db, "users", (cardTarget.data() || {}).docId || targetUid);
-            const myDocRef = skh.doc(skh.db, "users", skh.currentUserData.docId);
+            // [UID CONSISTENCY 2026-12-25] `users/{id}` hutumiwa kwa UID ya Auth.
+            // `docId` kutoka kadi ni sehemu ya zamani na inaweza kuwa isiyo sahihi —
+            // UID ya mtu lengwa ndiyo chanzo cha mwishi.
+            const targetDocRef = skh.doc(skh.db, "users", targetUid);
+            const _me = (typeof skh.resolveUserDocId === 'function')
+                ? skh.resolveUserDocId(skh.currentUser, skh.currentUserData)
+                : { id: (skh.currentUserData && skh.currentUserData.docId) || (skh.currentUser && skh.currentUser.uid) || '' };
+            if (_me.staleProfile) console.warn('[UID CONSISTENCY] wasifu ni wa UID tofauti — following/followers huandikwa kwa UID ya Auth, si docId.');
+            const myDocRef = _me.id ? skh.doc(skh.db, "users", _me.id) : null;
+            if (!myDocRef) { if (typeof skhToast === 'function') skhToast('Tafadhali ingia tena.', 'error'); return; }
             const isFollowing = skh.currentUserData.following && skh.currentUserData.following.includes(targetUid);
 
             const btnF = document.getElementById('btnFollow');
@@ -1057,7 +1081,7 @@ window.openCart = function() {
 
                 html += `
                     <div class="list-item" style="display:flex;align-items:center;gap:12px;padding:10px;border-bottom:1px solid #f1f5f9;">
-                        <img src="${skh.getOptimizedImageUrl(item.image || 'https://via.placeholder.com/150')}" alt="item" style="width:48px;height:48px;border-radius:8px;object-fit:contain;background:#f8fafc;">
+                        <img src="${skh.skhEscape((skh.imageUrlForUi ? skh.imageUrlForUi(item, {}) : {url: item.image || ''}).url)}" alt="item" style="width:48px;height:48px;border-radius:8px;object-fit:contain;background:#f8fafc;" onerror="this.onerror=null;this.src=(window.SKH_PLACEHOLDER_IMG||window.skhAvatarUrl('Soko','f1f5f9'))">
                         <div class="list-info" style="flex:1;min-width:0;">
                             <b style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${skh.skhEscape(item.title || 'Bidhaa')}</b>
                             ${variantInfo}
@@ -1084,9 +1108,13 @@ window.removeFromCart = async function(index) {
         openCart();
 
         // Update database
-        if(skh.currentUserData && skh.currentUserData.docId) {
+        // [UID CONSISTENCY 2026-12-25] ID halisi ni UID ya Auth, si `docId` iliyohifadhiwa.
+        const _cartWho = (typeof skh.resolveUserDocId === 'function')
+            ? skh.resolveUserDocId(skh.currentUser, skh.currentUserData)
+            : { id: (skh.currentUserData && skh.currentUserData.docId) || (skh.currentUser && skh.currentUser.uid) || '' };
+        if (_cartWho.id) {
             try {
-                await skh.updateDoc(skh.doc(skh.db, "users", skh.currentUserData.docId), { cart: skh.myCart });
+                await skh.updateDoc(skh.doc(skh.db, "users", _cartWho.id), { cart: skh.myCart });
             } catch(e) {}
         }
     };

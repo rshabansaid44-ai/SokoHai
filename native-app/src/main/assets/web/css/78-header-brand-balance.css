@@ -1,0 +1,379 @@
+/* One visual identity for existing SokoHai brand lockups. */
+.skh-brand-lockup { display:inline-flex; flex-direction:column; align-items:stretch; line-height:1; }
+.skh-brand-word { display:inline-flex; align-items:baseline; white-space:nowrap; font-family:var(--skh-font, 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif); font-weight:800; letter-spacing:-.03em; line-height:1; }
+.skh-brand-word b { font:inherit; }
+.skh-brand-word .skh-brand-soko { color:var(--skh-brand-blue, #1268a8); }
+.skh-brand-word .skh-brand-hai { color:var(--sokohai-green, #18a982); }
+.skh-brand-arc { display:block; height:.18em; margin-top:.08em; border-bottom:2px solid var(--skh-gold-a, #d8b83a); border-radius:0 0 50% 50% / 0 0 100% 100%; }
+.skh-brand-welcome { margin:0 0 6px; display:flex; justify-content:center; }
+.skh-brand-welcome .skh-brand-lockup { font-size:34px; }
+#skhBootSplash .skh-splash-content { display:flex; flex-direction:column; align-items:center; text-align:center; }
+#skhBootSplash .skh-bs-logo { width:auto; display:flex; align-items:center; justify-content:center; gap:12px; }
+#skhBootSplash .skh-bs-logo img { width:clamp(58px, 16vw, 80px); height:auto; object-fit:contain; }
+#skhBootSplash .skh-brand-lockup { font-size:clamp(38px, 9vw, 62px); }
+.shc-brand.skh-brand-lockup { align-items:stretch; width:max-content; }
+#maoniLayer .maoni-heading > .skh-brand-lockup { width:max-content; font-size:14px; }
+#maoniLayer .maoni-heading > .skh-brand-lockup .skh-brand-word { font-size:14px; }
+#rideRequestModal .ride-brand .skh-brand-lockup { font-size:18px; }
+#rideRequestModal .ride-brand .skh-brand-word b { font:inherit; }
+#rideRequestModal .ride-brand .skh-brand-word b::after { content:none; }
+#rideRequestModal .ride-brand .skh-brand-word .skh-brand-soko { color:var(--skh-brand-blue, #1268a8); }
+#rideRequestModal .ride-brand .skh-brand-word .skh-brand-hai { color:var(--sokohai-green, #18a982); }
+
+/* Equal side columns place Post at the actual midpoint, not merely between
+   two unequal groups. Controls and handlers remain the existing ones. */
+.sticky-top-section .top-nav-row { display:grid !important; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center !important; column-gap:0 !important; }
+.top-nav-row .top-nav-left { grid-column:1; grid-row:1; margin:0 !important; min-width:0; }
+.top-nav-row #skhPostBtn { grid-column:2; grid-row:1; justify-self:center; margin:0 !important; }
+.top-nav-row .top-nav-icons { grid-column:3; grid-row:1; justify-self:end; margin:0 !important; padding-left:0 !important; display:flex; align-items:center; gap:10px !important; }
+.top-nav-row .top-nav-icons::before { display:none !important; }
+/* Keep the original one-row order on phones: menu + brand, Post, actions.
+   At the smallest widths the targets must be narrower to fit; keep them tall. */
+@media (max-width: 480px) {
+  .sticky-top-section .top-nav-row { padding:6px 6px !important; row-gap:0 !important; }
+  .top-nav-row .top-nav-left { gap:3px !important; }
+  .top-nav-row .skh-brand { gap:3px !important; margin-left:0 !important; }
+  .top-nav-row .top-nav-icons { grid-column:3; grid-row:1; justify-self:stretch; width:100%; display:grid !important; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0 !important; }
+  .top-nav-row .top-nav-icons .skh-icon-btn { justify-self:center; }
+  /* Badges remain inside their own button horizontally, including at 99+. */
+  .top-nav-row .skh-count { top:-2px; right:0; min-width:16px; height:16px; line-height:16px; padding:0 3px; box-sizing:border-box; align-items:center; justify-content:center; }
+  .top-nav-row .top-nav-left .menu-btn, .top-nav-row .skh-icon-btn, .top-nav-row .skh-post-btn { width:36px !important; height:44px !important; min-width:36px !important; min-height:44px !important; padding:0 !important; }
+  .top-nav-row .top-nav-left .menu-btn svg, .top-nav-row .skh-icon-btn svg, .top-nav-row .skh-post-btn svg { width:18px !important; height:18px !important; }
+}
+@media (max-width:360px) {
+  .sticky-top-section .top-nav-row { padding-left:4px !important; padding-right:4px !important; }
+  .top-nav-row .top-nav-left .menu-btn, .top-nav-row .skh-icon-btn, .top-nav-row .skh-post-btn { width:32px !important; min-width:32px !important; }
+  .top-nav-row .skh-brand-logo { width:22px !important; height:22px !important; }
+  .top-nav-row .skh-brand-word { font-size:14px !important; letter-spacing:-.35px !important; }
+}
+@media (max-width:319px) {
+  .top-nav-row .top-nav-left .menu-btn, .top-nav-row .skh-icon-btn, .top-nav-row .skh-post-btn { width:30px !important; min-width:30px !important; }
+  .top-nav-row .top-nav-icons { gap:0 !important; }
+}
+@media (min-width:1100px) {
+  .top-nav-row .top-nav-icons { width:min(100%, 490px); display:grid !important; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px !important; }
+  .top-nav-row .top-nav-icons .skh-icon-btn { width:100% !important; justify-content:center; padding:0 8px !important; }
+}
+@media (min-width:481px) and (max-width:1099px) {
+  .top-nav-row .top-nav-left .menu-btn, .top-nav-row .skh-post-btn, .top-nav-row .skh-icon-btn { width:42px !important; height:42px !important; min-width:42px !important; min-height:42px !important; }
+}
+
+/* Welcome alert — poster styling. Copy, IDs, card set and handlers stay authoritative. */
+html body #welcomeModal {
+    padding: 0 !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+    background:
+        radial-gradient(circle at 8% 92%, rgba(214,237,80,.28) 0 12%, transparent 34%),
+        radial-gradient(circle at 92% 8%, rgba(214,237,80,.22) 0 10%, transparent 32%),
+        linear-gradient(180deg, #d7f3ff 0%, #eef9ff 42%, #f4fff8 100%) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+html body #welcomeModal .welcome-dialog {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    width: 100% !important;
+    max-width: 430px !important;
+    height: 100% !important;
+    max-height: 100dvh !important;
+    overflow: hidden !important;
+    overscroll-behavior: contain;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    text-align: center;
+    font-family: Inter, system-ui, sans-serif;
+}
+html body #welcomeModal .welcome-banner {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    min-height: clamp(168px, 33vh, 250px);
+    height: auto;
+    padding: 36px 58px 38px;
+    background:
+        url('../assets/img/home/welcome-poster-hero.webp') center 42% / cover no-repeat;
+    border-bottom: 0;
+    border-radius: 0 !important;
+    font-size: inherit !important;
+    font-weight: inherit !important;
+}
+html body #welcomeModal .welcome-banner::after { content: none; }
+html body #welcomeModal .welcome-banner-brand {
+    position: relative;
+    top: auto; left: auto; transform: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    margin: 0 0 2px;
+    padding: 0;
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    z-index: 1;
+}
+html body #welcomeModal .welcome-banner-brand img { width: 40px; height: 40px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(16,42,67,.18)); }
+html body #welcomeModal .welcome-banner-brand .skh-brand-lockup { font-size: 30px; }
+html body #welcomeModal .welcome-close {
+    position: absolute; top: 10px; right: 10px; z-index: 2;
+    width: 40px; height: 40px; border: 0; border-radius: 50%;
+    background: #fff; color: #183b44; font: 400 29px/1 Inter, sans-serif;
+    cursor: pointer; box-shadow: 0 2px 8px #102a4326;
+}
+html body #welcomeModal #welcomeHeading {
+    position: relative; z-index: 1;
+    margin: 0;
+    color: #1d5f9c;
+    font: italic 700 15px/1.2 Inter, system-ui, sans-serif !important;
+    text-shadow: 0 1px 0 rgba(255,255,255,.8);
+}
+html body #welcomeModal .welcome-brand-text span:first-child { color: #1268a8; }
+html body #welcomeModal .welcome-brand-text span:last-child { color: #18a982; }
+html body #welcomeModal .welcome-greeting {
+    position: relative; z-index: 1;
+    margin: 6px 0 0;
+    font-size: 20px; font-weight: 700; font-style: italic; line-height: 1.2; color: #1d5f9c;
+    text-shadow: 0 1px 0 rgba(255,255,255,.85);
+}
+html body #welcomeModal #welcomeName { color: #0c8d68; font-size: 20px; font-weight: 800; font-style: italic; overflow-wrap: anywhere; }
+html body #welcomeModal .welcome-intro {
+    position: relative; z-index: 1;
+    margin: 5px 0 0;
+    max-width: min(260px, 80%);
+    color: #2a4a55;
+    font-size: 13px;
+    line-height: 1.3;
+    font-weight: 600;
+    text-shadow: 0 1px 0 rgba(255,255,255,.8);
+}
+html body #welcomeModal .welcome-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+}
+html body #welcomeModal .welcome-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 1fr;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+html body #welcomeModal .welcome-card {
+    position: relative;
+    display: grid;
+    grid-template-columns: 48% minmax(0, 1fr);
+    align-items: stretch;
+    min-width: 0;
+    min-height: 96px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 18px;
+    background: #fff;
+    text-align: left;
+    box-shadow: 0 6px 16px rgba(16, 80, 60, .12);
+}
+html body #welcomeModal .welcome-card-photo {
+    position: relative;
+    z-index: 0;
+    height: auto;
+    min-height: 96px;
+    background-position: center;
+    background-size: cover;
+}
+html body #welcomeModal .welcome-card-photo::after {
+    content: "";
+    position: absolute;
+    right: -14px; top: -22%;
+    width: 28px; height: 144%;
+    background: #fff;
+    border-radius: 50%;
+    pointer-events: none;
+}
+html body #welcomeModal .welcome-photo-search { background-image: url('../assets/img/home/welcome-search.webp'); background-position: 50% 50%; }
+html body #welcomeModal .welcome-photo-buy { background-image: url('../assets/img/home/welcome-buy.webp'); background-position: 42% 50%; }
+html body #welcomeModal .welcome-photo-delivery { background-image: url('../assets/img/home/welcome-delivery.webp'); background-position: 40% 50%; }
+html body #welcomeModal .welcome-photo-sell { background-image: url('../assets/img/home/welcome-sell.webp'); background-position: 50% 28%; }
+html body #welcomeModal .welcome-photo-service { background-image: url('../assets/img/home/welcome-service.webp'); background-position: 40% 30%; }
+html body #welcomeModal .welcome-photo-manage { background-image: url('../assets/img/home/welcome-manage.webp'); background-position: 48% 60%; }
+html body #welcomeModal .welcome-card-caption {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 96px;
+    padding: 8px 22px 8px 16px;
+    box-sizing: border-box;
+    background: #fff;
+}
+html body #welcomeModal .welcome-card-icon {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    flex: none;
+    width: 26px; height: 26px;
+    border-radius: 50%;
+    background: #12a56a;
+    color: #fff;
+    display: grid;
+    place-items: center;
+    box-shadow: none;
+    z-index: 1;
+}
+html body #welcomeModal .welcome-card-icon svg { width: 15px; height: 15px; }
+html body #welcomeModal .welcome-card-label { min-width: 0; display: block; }
+html body #welcomeModal .welcome-card-label strong {
+    display: block; color: #143c38;
+    font-size: 13.5px !important; font-weight: 800; line-height: 1.15;
+    overflow-wrap: normal;
+    word-break: keep-all;
+    hyphens: none;
+    text-shadow: none;
+}
+html body #welcomeModal .welcome-card-label small {
+    display: block; margin-top: 2px; color: #5b6f75;
+    font-size: 11px !important; font-weight: 500; line-height: 1.2;
+    overflow-wrap: normal !important;
+    word-break: keep-all !important;
+    hyphens: none !important;
+}
+html body #welcomeModal .welcome-card::after {
+    content: "";
+    position: absolute;
+    right: 7px; top: 50%;
+    width: 18px; height: 18px;
+    transform: translateY(-50%);
+    border-radius: 50%;
+    background: #e7f6ef;
+    box-shadow: inset 0 0 0 1px #b7e3cf;
+    pointer-events: none;
+    z-index: 2;
+}
+html body #welcomeModal .welcome-card::before {
+    content: "";
+    position: absolute;
+    right: 13px; top: 50%;
+    width: 6px; height: 6px;
+    border-right: 2px solid #12a56a;
+    border-top: 2px solid #12a56a;
+    transform: translateY(-50%) rotate(45deg);
+    z-index: 3;
+    pointer-events: none;
+}
+html body #welcomeModal .welcome-safety {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 2px 0;
+    margin: 10px 0 8px;
+    border-radius: 999px;
+    padding: 8px 14px 9px;
+    background: linear-gradient(90deg, #e5f8ee, #f3fff8);
+    color: #087a59;
+    font-size: 12.5px;
+    font-weight: 800;
+    box-shadow: inset 0 0 0 1px #c6ecd9;
+}
+html body #welcomeModal .welcome-safety span {
+    display: inline-grid;
+    place-items: center;
+    width: 22px; height: 22px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: #12a56a;
+    color: #fff;
+    font-size: 12px;
+    line-height: 1;
+}
+html body #welcomeModal .welcome-safety::after {
+    content: "Salama  •  Haraka  •  Rahisi";
+    flex: 1 0 100%;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #3d6b5e;
+    letter-spacing: .01em;
+}
+html body #welcomeModal .welcome-cta {
+    position: relative;
+    width: 100%;
+    height: 52px;
+    border: 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #0b8d68, #1bb37a);
+    color: #fff;
+    font: 800 17px/1 Inter, system-ui, sans-serif !important;
+    letter-spacing: .02em;
+    text-transform: none;
+    cursor: pointer;
+    box-shadow: 0 8px 18px rgba(11, 141, 104, .32);
+}
+html body #welcomeModal .welcome-cta::after {
+    content: "";
+    position: absolute;
+    right: 18px; top: 50%;
+    width: 9px; height: 9px;
+    border-right: 2.5px solid #fff;
+    border-top: 2.5px solid #fff;
+    transform: translateY(-50%) rotate(45deg);
+}
+html body #welcomeModal .welcome-cta:focus-visible,
+html body #welcomeModal .welcome-close:focus-visible { outline: 3px solid #1268a8; outline-offset: 2px; }
+
+@media (max-width: 430px) {
+    html body #welcomeModal .welcome-card { grid-template-columns: 44% minmax(0, 1fr); }
+}
+@media (max-width: 360px) {
+    html body #welcomeModal .welcome-banner { min-height: 140px; padding: 32px 44px 30px; }
+    html body #welcomeModal #welcomeHeading { font-size: 13px !important; }
+    html body #welcomeModal .welcome-greeting { font-size: 16px; }
+    html body #welcomeModal #welcomeName { font-size: 16px; }
+    html body #welcomeModal .welcome-intro { font-size: 11.5px; }
+    html body #welcomeModal .welcome-content { padding: 6px 8px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    html body #welcomeModal .welcome-cards { gap: 6px; }
+    html body #welcomeModal .welcome-card { min-height: 78px; }
+    html body #welcomeModal .welcome-card-caption { padding: 6px 20px 6px 0; gap: 5px; min-height: 78px; }
+    html body #welcomeModal .welcome-card-icon { width: 24px; height: 24px; }
+    html body #welcomeModal .welcome-card-icon svg { width: 13px; height: 13px; }
+    html body #welcomeModal .welcome-card-photo { min-height: 78px; }
+    html body #welcomeModal .welcome-cta { height: 48px; font-size: 16px !important; }
+}
+@media (max-height: 640px) {
+    html body #welcomeModal .welcome-banner { min-height: 128px; padding: 28px 48px 26px; }
+    html body #welcomeModal .welcome-banner-brand img { width: 34px; height: 34px; }
+    html body #welcomeModal .welcome-banner-brand .skh-brand-lockup { font-size: 24px; }
+    html body #welcomeModal #welcomeHeading { font-size: 13px !important; }
+    html body #welcomeModal .welcome-greeting { font-size: 16px; }
+    html body #welcomeModal .welcome-card, html body #welcomeModal .welcome-card-photo, html body #welcomeModal .welcome-card-caption { min-height: 72px; }
+    html body #welcomeModal .welcome-safety { margin: 7px 0 6px; padding: 6px 10px 7px; font-size: 11px; }
+    html body #welcomeModal .welcome-cta { height: 46px; }
+}
+@media (min-width: 768px) {
+    html body #welcomeModal .welcome-dialog {
+        width: min(480px, calc(100vw - 24px)) !important;
+        max-width: 480px !important;
+        height: min(900px, calc(100dvh - 24px)) !important;
+        max-height: min(900px, calc(100dvh - 24px)) !important;
+        border-radius: 28px !important;
+        overflow: hidden !important;
+        box-shadow: 0 28px 70px rgba(16, 42, 67, .28) !important;
+        background: linear-gradient(180deg, #d7f3ff 0%, #f4fff8 100%) !important;
+    }
+    html body #welcomeModal .welcome-greeting { font-size: 22px; }
+    html body #welcomeModal .welcome-card-label strong { font-size: 14px !important; }
+    html body #welcomeModal .welcome-card-label small { font-size: 11px !important; }
+}

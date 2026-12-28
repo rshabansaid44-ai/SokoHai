@@ -657,7 +657,13 @@ window.paySubscription = async function(amount, title) {
             phone: payPhone,
             provider: 'PesaPal',
             description: 'Kifurushi cha ' + title,
-            context: { docId: (skh.currentUserData && skh.currentUserData.docId) || null, title: title, subExpiryDate: subExpiryDate.toISOString(), email: (skh.currentUser && skh.currentUser.email) || '' }
+            // [UID CONSISTENCY 2026-12-25] muktadha wa malipo hupokea UID HALISI ya
+            // Auth — si `docId` iliyohifadhiwa, ambayo ingeweza kumkabidhi kifurushi
+            // mtu mwingine baada ya kubadilisha akaunti.
+            context: { docId: (typeof skh.canonicalUserDocId === 'function')
+                    ? (skh.canonicalUserDocId(skh.currentUser, skh.currentUserData) || null)
+                    : ((skh.currentUser && skh.currentUser.uid) || (skh.currentUserData && skh.currentUserData.docId) || null),
+                title: title, subExpiryDate: subExpiryDate.toISOString(), email: (skh.currentUser && skh.currentUser.email) || '' }
         });
         if (!pay.ok) {
             alert(" Imeshindwa kuamilisha kifurushi. Kosa: " + (pay.error || "Ombi la malipo limeshindikana."));

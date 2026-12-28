@@ -599,7 +599,11 @@ import {
 
         var wrap = $('sellerMiniDash');
         wrap.onclick = function () {
-            var profileUid = p.userId || p.sellerId || (col === PS_SERVICE ? p.providerId : null) || (col === PS_DRIVER ? p.driverId : null);
+            // [IDENTITY UNIFICATION 2026-12-25] ONE owner resolver. This used to be
+            // a private order (`userId || sellerId || providerId || driverId`) that
+            // disagreed with the feed card, the cart and chat, so the same listing
+            // opened a different seller profile depending on where you tapped it.
+            var profileUid = (typeof skh.resolveOwnerId === 'function') ? skh.resolveOwnerId(p) : null;
             if (profileUid && typeof window.openSellerProfile === 'function') {
                 // [FIX 2026-11-04] Kumbuka tulikotoka: sellerProfileModal hufunga
                 // productModal; "Rudi nyuma"/X sasa inairudisha bidhaa.

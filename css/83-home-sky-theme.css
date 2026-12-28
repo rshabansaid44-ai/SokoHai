@@ -213,13 +213,23 @@ html body #buyerView { padding-bottom: 150px !important; }
 /* ---------- 7. listings rise out of the green wave while scrolling (no JavaScript) ---------- */
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) {
-    html body #buyerView > .shx,
+    html body #buyerView > .shx {
+      animation: skhSkyRise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 55%;
+    }
+    /* Kadi za feed HAZITUMIKI na view-timeline.
+       Sababu: #mainFeed si kipengele kinachotembea (si scroll container),
+       kwa hiyo timeline yake haikamilika na `animation-fill-mode: both`
+       inaacha kila kadi kwenye `opacity: 0` — orodha inaonekana nyeupe
+       kabisa. Kadi sasa ina animation ya kuingia kwa muda (inakamilika
+       yenyewe), hivyo inaonekana daima bila kutegemea kuongea kichwa. */
     html body #mainFeed > .feed-card-box,
     html body #mainFeed > .skh-oc,
     html body #mainFeed > div > .skh-oc {
       animation: skhSkyRise linear both;
-      animation-timeline: view();
-      animation-range: entry 0% entry 55%;
+      animation-duration: .52s;
+      animation-timeline: auto;
     }
   }
 }

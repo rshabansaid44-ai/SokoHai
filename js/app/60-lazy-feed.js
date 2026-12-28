@@ -59,6 +59,13 @@ import { skh } from './00-bootstrap.js';
         var total = totalItems();
         if (total && before >= total && !(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.hasMore)) { finish(); return; }   // hakuna zaidi
 
+        /* [TATIZO 3 - MAREKEBISHO] MIPAKA YA MARA KADI HAIONDOSHeki.
+           Hapo awali kila hatua ilisubiri tu 1.8s. Ukosefu wa data ulikuwa na maana
+           sentinel "Inapakia bidhaa zaidi…" inaendelea milele. Sasa hatua ya 3
+           bila mabadiliko hufuta sentinel yenyewe (kadi zilizoonekana ni zao
+           zote halisi) na haimwoni tena. */
+        if (window.skh && (skh._lazyStall || 0) >= 3) { finish(); return; }
+
         busy = true;
         markLoading(true);
 
@@ -73,7 +80,17 @@ import { skh } from './00-bootstrap.js';
             busy = false;
             if (generation !== skh._feedGen) { arm(); return; }
             var after = Number(window.skh && skh.currentLimit) || 0;
-            if (after <= before) { markLoading(false); finish(); return; }
+            if (after <= before) {
+                // Kikomo hakijakua. [TATIZO 3] Hii ndiyo hali ya HUDUMA:
+                // rekodi 4 pekee zilizobakia baada ya filter, bila kitu cha kuongeza.
+                // Hesabu hatua zisizo na matokeo; baada ya 3, futa sentinel.
+                skh._lazyStall = (skh._lazyStall || 0) + 1;
+                if (skh._lazyStall >= 3) { markLoading(false); finish(); return; }
+                markLoading(false);
+                arm();
+                return;
+            }
+            skh._lazyStall = 0;
             markLoading(false);
             arm();
         }, 420);

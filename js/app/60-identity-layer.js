@@ -42,13 +42,78 @@ import { skh } from './00-bootstrap.js';
     /* ========================================================================
        1) BADILISHA currentUser KUWA MWANACHAMA (SEHEMU B)
        ======================================================================== */
+    var pendingTries = 0;
+
+    /** UID ya akaunti HALISI ya Firebase (si ya mwanachama aliyebadilishwa). */
+    function liveAuthUser() {
+        return (skh.auth && skh.auth.currentUser) || realUser ||
+               (skh.currentUser && skh.currentUser.__authUser) ||
+               (patched ? null : skh.currentUser) || null;
+    }
+
+    /**
+     * Kataa kubadilisha utambulisho.
+     * @param {string} reason sababu ya kukataa (kwa ukaguzi)
+     * @param {string} msg    ujumbe wa kusoma
+     * @param {boolean} hard  true = futa kikao; false = iache (wasifu bado hajafika)
+     */
+    function refuse(reason, msg, hard) {
+        if (hard !== false) {
+            try { localStorage.removeItem(KEY); } catch (e) {}
+            try { sessionStorage.removeItem(KEY); } catch (e) {}
+        }
+        pendingTries = 0;
+        console.warn('[ASSIST] kikao cha msaada kimekataliwa:', reason);
+        try {
+            document.dispatchEvent(new CustomEvent('skh:assist-refused',
+                { detail: { reason: reason, message: msg || '', kept: hard === false } }));
+        } catch (e) {}
+        // Kama tayari tulikuwa tumebadilisha utambulisho, rudisha wakala.
+        if (patched) restore();
+        return false;
+    }
+
     function applyMemberIdentity() {
         var s = session();
-        var m = s && (s.member || (s.memberUid ? { uid: s.memberUid, fullName: s.memberName } : null));
-        if (!m || !m.uid) { restore(); return false; }
+        if (!s) return false;
+
+        /* [ASSIST IDENTITY 2026-12-25] THIBITISHA KABLA ya kuweka UID mpya.
+           Awali hapa palikuwa ni `if (!m || !m.uid) { restore(); return false; }`
+           tu — bila kuuliza: (a) kama session hii ni ya mtu anayeingia SASA,
+           (b) kama imeisha muda, (c) kama mtu huyu ni wakala ALIYEIDHINIWA.
+           Bila hizi, localStorage ya kivinjari cha pamoja ilikuwa inatosha
+           kuandika data kwa jina la mwanachama yeyote. */
+        if (typeof skh.validateAssistSession !== 'function') {
+            // Usalama kwanza: bila moduli ya uthibitisho, USIBADILISHE UID.
+            return refuse('core-missing', 'Utambulisho wa msaada haujathibitishwa.');
+        }
+        var v = skh.validateAssistSession({
+            session: s,
+            authUser: liveAuthUser(),
+            profile: skh.currentUserData,
+            claims: window.SOKOHAI_CLAIMS || null,
+            lang: (skh.currentUserData && skh.currentUserData.lang) || 'sw'
+        });
+        if (!v.ok) {
+            // Wasifu bado hajafika => SUBIRI (hatuamui "si wakala" kwa upungufu).
+            if (v.profilePending && pendingTries < (skh.ASSIST_PROFILE_RETRIES || 10)) {
+                pendingTries++;
+                setTimeout(applyMemberIdentity, skh.ASSIST_RETRY_DELAY_MS || 500);
+                return false;
+            }
+            // Baada ya kusubiri, usifute kikao — wasifu unaweza kuja baadaye.
+            if (v.profilePending) return refuse(v.reason, v.message, false);
+            return refuse(v.reason, v.message);
+        }
+        pendingTries = 0;
+
+        var m = s.member || (s.memberUid ? { uid: s.memberUid, fullName: s.memberName } : null);
+        if (!m || !m.uid) {
+            return refuse((skh.ASSIST_REFUSAL && skh.ASSIST_REFUSAL.NO_MEMBER) || 'no-member', '');
+        }
         if (patched && skh.currentUser && skh.currentUser.uid === m.uid) return true;
 
-        if (!realUser) realUser = skh.currentUser || null;
+        if (!realUser) realUser = liveAuthUser() || skh.currentUser || null;
         wipeSession();                 // futa data ya wakala kabla ya kuingia
 
         /* Utambulisho wa mwanachama — ndiye mmiliki wa kila kitu

@@ -387,7 +387,15 @@ window.saveSokoPayInternalPaymentInfo = async function() {
     btn.disabled = true;
 
     try {
-        await skh.updateDoc(skh.doc(skh.db, "users", skh.currentUserData.docId), {
+        // [UID CONSISTENCY 2026-12-25] users/{id} is keyed by the Firebase Auth
+        // UID. `currentUserData.docId` is only a cached copy and may belong to a
+        // different (previously linked) account — writing to it would put this
+        // user's payment details on somebody else's document.
+        const _who = (typeof skh.resolveUserDocId === 'function')
+            ? skh.resolveUserDocId(skh.currentUser, skh.currentUserData)
+            : { id: (skh.currentUser && skh.currentUser.uid) || (skh.currentUserData && skh.currentUserData.docId) || '' };
+        if (!_who.id) throw new Error('Hakuna utambulisho wa akaunti (uid).');
+        await skh.updateDoc(skh.doc(skh.db, "users", _who.id), {
             paymentType: type,
             paymentAccount: accountNum,
             paymentName: accountName,

@@ -12,7 +12,7 @@ import { buildFirebaseProfilePatch, canCompleteGoogleLink, canLinkPasswordToGoog
 let pendingGoogleLink = null;
 
 // Onyesha / ficha kitufe cha "+" (UZA) kwenye bottom nav.
-// Nav tabs hubaki — ni kitufe cha "+" tu kinachobadilika.
+// Nav tabs hubaki Ã¢â‚¬â€ ni kitufe cha "+" tu kinachobadilika.
 window.setSellFab = function(show) {
     const wrap = document.querySelector('.bottom-area-wrapper');
     if (!wrap) return;
@@ -22,7 +22,7 @@ window.setSellFab = function(show) {
 
 window.updateApp = function(mode, el = null) {
     window.resetAppState(); // Safisha kila kitu kwanza kabisa!
-    // [FIX 2026-09] Kila tab ianze na "Zote/Huduma Zote" — sehemu za zamani
+    // [FIX 2026-09] Kila tab ianze na "Zote/Huduma Zote" Ã¢â‚¬â€ sehemu za zamani
     // (physical/online... au Passenger/Cargo...) zisiendelee kuchuja tab nyingine.
     skh.activeServiceSection = 'all';
     skh.activeDeliverySection = 'all';
@@ -34,7 +34,7 @@ window.updateApp = function(mode, el = null) {
     skh.localStorage.setItem('sokohai_mode', 'buyer'); 
 
     // [FIX: top nav kupotea] Rudisha upau wa juu, upau wa chini na upau wa eneo
-    // KABLA ya kupa buyerView/dashboardViews — ili kama yoyote yaliondokea,
+    // KABLA ya kupa buyerView/dashboardViews Ã¢â‚¬â€ ili kama yoyote yaliondokea,
     // upau haufichwi. Null-safe kila waypoint.
     const _hdr = document.querySelector('.sticky-top-section');
     const _ftr = document.querySelector('.bottom-area-wrapper');
@@ -72,7 +72,7 @@ window.updateApp = function(mode, el = null) {
     document.getElementById('deliveryModesNav').style.display = (mode === 'delivery') ? 'flex' : 'none';
 
     // [FIX 2026-09] Kila unapoingia tab, angaza kitufe cha "Zote" (cha kwanza)
-    // cha sub-nav inayoonekana — liwiane na hali safi ya `resetAppState`.
+    // cha sub-nav inayoonekana Ã¢â‚¬â€ liwiane na hali safi ya `resetAppState`.
     const activeNavId = (mode === 'bidhaa') ? 'marketModesNav' : (mode === 'services') ? 'serviceModesNav' : (mode === 'delivery') ? 'deliveryModesNav' : null;
     if (activeNavId) {
         const navEl = document.getElementById(activeNavId);
@@ -91,7 +91,7 @@ window.updateApp = function(mode, el = null) {
     
     // Funga fomu yoyote au modal iliyokuwa wazi
     /* [NAV 2026-11-13] Tab ni ukurasa mpya: funga KILA overlay. Zamani `closeModals()`
-       (iliyofunikwa na 56-nav-back) ilifunga HATUA MOJA tu ya rundo — ukiwa na chat juu
+       (iliyofunikwa na 56-nav-back) ilifunga HATUA MOJA tu ya rundo Ã¢â‚¬â€ ukiwa na chat juu
        ya bidhaa na ukabonyeza Huduma, chat/bidhaa ilibaki juu ya ukurasa wa Huduma
        mpaka ubonyeze Back. Live inayoendelea inahamia mini-player (haifi). */
     try {
@@ -133,7 +133,7 @@ window.setDeliverySection = function(section, btnElement) {
 
     // 2. Weka kigezo cha kuchuja (section itakuwa: 'Passenger', 'Product', 'Cargo', au 'Emergency').
     //    [FIX] Zamani iliweka `activeSubCategory = section` na renderFeedUI ilichuja
-    // `data.subCategory` — sehemu ambayo madereva HAWANA — hivyo orodha ilifutwa kabisa.
+    // `data.subCategory` Ã¢â‚¬â€ sehemu ambayo madereva HAWANA Ã¢â‚¬â€ hivyo orodha ilifutwa kabisa.
     //    Sasa tunatumia kigezo chake maalum: `activeDeliverySection`.
     skh.activeDeliverySection = section;
 
@@ -160,7 +160,7 @@ window.openAuthModal = function() {
         const am = document.getElementById('authModal');
         if(am) am.style.display = 'flex'; 
         // [OFFLINE 2026-09] Mtu aliyejisajili awali asilazimishwe kuandika email
-        // tena — jaza ile ya mwisho aliyotumia (ikiwa sanduku liko wazi).
+        // tena Ã¢â‚¬â€ jaza ile ya mwisho aliyotumia (ikiwa sanduku liko wazi).
         try {
             const lastEmail = skh.localStorage.getItem('sokohai_last_email');
             const emailInp = document.getElementById('loginEmail');
@@ -206,132 +206,182 @@ window.doLogin = async function(event) {
         } 
     };
 
+/* [IDENTITY UNIFICATION 2026-12-25] ONE ACCOUNT PER EMAIL Ã¢â‚¬â€ USAJILI.
+ *
+ *   Kasoro lililothibitishwa: `doSignup` ilianza moja kwa moja
+ *   `createUserWithEmailAndPassword` bila kuangalia kama barua pepe hiyo tayari
+ *   ina akaunti. Matokeo:
+ *     - ujumbe ghafi wa Firebase kwa mtumiaji;
+ *     - mtumiaji akijaribu tena kwa neno tofauti la herufi ("Amina@Gmail.com" vs
+ *       "amina@gmail.com") na kujenga PROFILE YA PILI Ã¢â‚¬â€ bidhaa/huduma/usafiri
+ *       zilizobaki nyuma kwenye UID ya kwanza;
+ *     - hakuna njia ya kuunganisha akaunti ya nenosiri na ya Google.
+ *
+ *   Sasa: barua pepe hupimwa na kusafishwa KWANZA (trim + NFKC + lower case),
+ *   akaunti iliyopo inatambuliwa, na kama ipo tunasema "ingia / unganisha".
+ *   Kamwe hatutengenezi akaunti ya pili kwa barua pepe ambayo tayari ina akaunti.
+ */
 window.doSignup = async function(event) {
-    if(event) event.preventDefault();
-    const n = document.getElementById('signupName')?.value.trim();
-    const e = normalizeAuthEmail(document.getElementById('signupEmail')?.value);
-    const ph = document.getElementById('signupPhone')?.value.trim();
-    const p = document.getElementById('signupPass')?.value;
-    const agentCode = document.getElementById('signupAgentCode')?.value.trim() || "";
+    if (event) event.preventDefault();
 
-    if(!n || !e || !ph || !p) { alert(" Jaza sehemu zote."); return; }
+    const n = (document.getElementById('signupName')?.value || '').trim();
+    const eRaw = (document.getElementById('signupEmail')?.value || '').trim();
+    const ph = (document.getElementById('signupPhone')?.value || '').trim();
+    const p = document.getElementById('signupPass')?.value || '';
+    const agentCode = (document.getElementById('signupAgentCode')?.value || '').trim() || "";
+    const lang = (window.SokoHaiLMS && window.SokoHaiLMS.lang === 'en') ? 'en' : 'sw';
+
+    if (!n || !eRaw || !ph || !p) {
+        alert("Jaza sehemu zote.");
+        return;
+    }
+
+    const e = (typeof skh.normalizeEmail === 'function')
+        ? skh.normalizeEmail(eRaw)
+        : eRaw.toLowerCase();
+
+    if (!(typeof skh.isValidEmail === 'function'
+        ? skh.isValidEmail(e)
+        : /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(e))) {
+        alert(lang === 'en'
+            ? 'That email address is not valid.'
+            : 'Barua pepe hii si sahihi. Iangalie tena.');
+        return;
+    }
 
     try {
-        const currentUser = skh.auth.currentUser;
+        const currentUser = skh.auth && skh.auth.currentUser;
         const linkPassword = canLinkPasswordToGoogle(currentUser, e);
-        let user;
+
+        let user = null;
         let linkedProfileSnapshot = null;
         let linkedProfile = {};
 
         if (linkPassword) {
             const profileRef = skh.doc(skh.db, 'users', currentUser.uid);
+
+            // Read must succeed before attempting to link or write the profile.
             linkedProfileSnapshot = await skh.getDoc(profileRef);
-            linkedProfile = linkedProfileSnapshot.exists() ? linkedProfileSnapshot.data() : {};
+            linkedProfile = linkedProfileSnapshot.exists()
+                ? (linkedProfileSnapshot.data() || {})
+                : {};
+
+            // Validate that the existing profile belongs to this authenticated UID.
             buildFirebaseProfilePatch(currentUser, linkedProfile);
+
             const credential = skh.EmailAuthProvider.credential(e, p);
-            try {
-                const linked = await skh.linkWithCredential(currentUser, credential);
-                user = linked.user;
-            } catch (linkError) {
-                if (linkError?.code !== 'auth/email-already-in-use') throw linkError;
-                await skh.updatePassword(currentUser, p);
-                await currentUser.reload();
-                user = currentUser;
-                if (!user.providerData.some((provider) => provider.providerId === 'password')) {
-                    throw new Error('Email/password provider was not confirmed after updating the authenticated Google account');
-                }
-            }
+
+            // Never substitute updatePassword for provider linking.
+            const linked = await skh.linkWithCredential(currentUser, credential);
+            user = linked.user;
+
             if (!(typeof user.displayName === 'string' && user.displayName.trim())) {
                 await skh.updateProfile(user, { displayName: n });
             }
         } else {
+            // Known existing accounts must use login/link, not a second signup.
+            let existing = null;
+
+            if (typeof skh.fetchSignInMethodsForEmail === 'function') {
+                try {
+                    const res = await skh.fetchSignInMethodsForEmail(skh.auth, e);
+                    existing = skh.planForMethods(res && res.methods, { email: e });
+                } catch (methodError) {
+                    existing = skh.planForMethods(null, { email: e });
+                }
+            }
+
+            // An empty/unknown method list is not proof that no account exists.
+            if (existing && existing.known) {
+                alert(existing.hasGoogle
+                    ? (lang === 'en'
+                        ? 'This email already has an account, and Google is already linked to it. Sign in with Google.'
+                        : 'Barua pepe hii tayari ina akaunti, na Google tayari imeunganishwa. Ingia kwa Google.')
+                    : skh.identityMessage(lang, 'existingAccount'));
+
+                if (typeof window.toggleAuth === 'function') {
+                    window.toggleAuth('login');
+                }
+                const loginEmail = document.getElementById('loginEmail');
+                if (loginEmail) loginEmail.value = e;
+                return;
+            }
+
             const cred = await skh.createUserWithEmailAndPassword(skh.auth, e, p);
             user = cred.user;
+
             await skh.sendEmailVerification(user);
             await skh.updateProfile(user, { displayName: n });
         }
 
+        if (!user || !user.uid) {
+            throw new Error('Firebase did not return a valid authenticated user.');
+        }
+
         const uid = user.uid;
         const bootstrapKey = `${linkPassword ? 'link' : 'signup'}_${uid}`;
+
         await retryProfileBootstrap(bootstrapKey, async () => {
-          const profileRef = skh.doc(skh.db, 'users', uid);
-          if (linkPassword) {
-              const profilePatch = buildFirebaseProfilePatch(user, linkedProfile);
-              if (!(typeof linkedProfile.fullName === 'string' && linkedProfile.fullName.trim())) profilePatch.fullName = n;
-              if (!(typeof linkedProfile.phone === 'string' && linkedProfile.phone.trim())) profilePatch.phone = ph;
-              if (!linkedProfile.agentCode && agentCode) profilePatch.agentCode = agentCode;
-              if (linkedProfileSnapshot.exists()) {
-                  await skh.setDoc(profileRef, profilePatch, { merge: true });
-              } else {
-                  await skh.setDoc(profileRef, {
-                      ...profilePatch,
-                      createdAt: new Date().toISOString(),
-                      walletBalance: 0,
-                      followers: [],
-                      following: []
-                  });
-              }
-              return;
-          }
-          await skh.setDoc(profileRef, {
-              uid: uid,
-              fullName: n,
-              phone: ph,
-              email: e,
-              agentCode: agentCode,
-              createdAt: new Date().toISOString(),
-              walletBalance: 0,
-              followers:[],
-              following:[]
-          });
-        }, {
-          maxRetries: 5,
-          initialDelay: 1000,
-          maxDelay: 16000,
-          shouldRetry: (err) =>
-            err &&
-            err.code &&
-            (
-              err.code.includes('transaction') ||
-              err.code.includes('aborted') ||
-              err.code.includes('failed-precondition') ||
-              err.code === 'permission-denied' ||
-              err.code === 'unavailable'
-            ),
-          logPrefix: linkPassword ? '[ACCOUNT-LINK-BOOTSTRAP]' : '[SIGNUP-BOOTSTRAP]'
-        });
-        clearProfileBootstrapRetryState(bootstrapKey);
+            const profileRef = skh.doc(skh.db, 'users', uid);
 
-        try { skh.localStorage.setItem('sokohai_last_email', e); } catch (e2) {}
-        window.closeAuthModal();
+            if (linkPassword) {
+                const profilePatch = buildFirebaseProfilePatch(user, linkedProfile);
 
-        setTimeout(function () {
-            try {
-                if (typeof window.skhShowWelcomeAlert === 'function') {
-                    window.skhShowWelcomeAlert(user.displayName || n);
+                profilePatch.normalizedEmail = e;
+
+                const existingProviders = Array.isArray(linkedProfile.linkedProviders)
+                    ? linkedProfile.linkedProviders
+                    : [];
+
+                const authenticatedProviders = Array.isArray(user.providerData)
+                    ? user.providerData.map(provider => provider && provider.providerId).filter(Boolean)
+                    : [];
+
+                profilePatch.linkedProviders = Array.from(new Set([
+                    ...existingProviders,
+                    ...authenticatedProviders,
+                    'google.com',
+                    'password'
+                ]));
+
+                if (!(typeof linkedProfile.fullName === 'string' && linkedProfile.fullName.trim())) {
+                    profilePatch.fullName = n;
                 }
-            } catch (e3) { }
-        }, 300);
-    } catch(err) {
-        alert(" Kosa: " + err.message);
-    }
-};
+                if (!(typeof linkedProfile.phone === 'string' && linkedProfile.phone.trim())) {
+                    profilePatch.phone = ph;
+                }
+                if (!linkedProfile.agentCode && agentCode) {
+                    profilePatch.agentCode = agentCode;
+                }
 
-window.getOptimizedImageUrl = skh.getOptimizedImageUrl;
+                if (linkedProfileSnapshot.exists()) {
+                    await skh.setDoc(profileRef, profilePatch, { merge: true });
+                } else {
+                    await skh.setDoc(profileRef, {
+                        ...profilePatch,
+                        createdAt: new Date().toISOString(),
+                        walletBalance: 0,
+                        followers: [],
+                        following: []
+                    });
+                }
+                return;
+            }
 
-window.doGoogleLogin = async function() {
-    const provider = new skh.GoogleAuthProvider();
-    try {
-        const result = await skh.signInWithPopup(skh.auth, provider);
-        const user = result.user;
-
-        const profileRef = skh.doc(skh.db, "users", user.uid);
-        const userDoc = await skh.getDoc(profileRef);
-        const currentProfile = userDoc.exists() ? userDoc.data() : {};
-        const profilePatch = buildFirebaseProfilePatch(user, currentProfile);
-        const shouldWriteProfilePatch = Object.entries(profilePatch).some(([key, value]) => currentProfile[key] !== value);
-        const bootstrapKey = `google_${user.uid}`;
-        const retryOptions = {
+            await skh.setDoc(profileRef, {
+                uid: uid,
+                fullName: n,
+                phone: ph,
+                email: e,
+                normalizedEmail: e,
+                linkedProviders: ['password'],
+                agentCode: agentCode,
+                createdAt: new Date().toISOString(),
+                walletBalance: 0,
+                followers: [],
+                following: []
+            });
+        }, {
             maxRetries: 5,
             initialDelay: 1000,
             maxDelay: 16000,
@@ -345,54 +395,455 @@ window.doGoogleLogin = async function() {
                     err.code === 'permission-denied' ||
                     err.code === 'unavailable'
                 ),
-            logPrefix: '[GOOGLE-BOOTSTRAP]'
-        };
-        if (!userDoc.exists()) {
-            await retryProfileBootstrap(bootstrapKey, async () => {
-                await skh.setDoc(profileRef, {
-                    uid: user.uid,
-                    ...profilePatch,
-                    createdAt: new Date().toISOString(),
-                    walletBalance: 0
-                });
-            }, retryOptions);
-            clearProfileBootstrapRetryState(bootstrapKey);
-        } else if (shouldWriteProfilePatch) {
-            await retryProfileBootstrap(bootstrapKey, async () => {
-                await skh.setDoc(profileRef, profilePatch, { merge: true });
-            }, retryOptions);
-            clearProfileBootstrapRetryState(bootstrapKey);
-        }
+            logPrefix: linkPassword
+                ? '[ACCOUNT-LINK-BOOTSTRAP]'
+                : '[SIGNUP-BOOTSTRAP]'
+        });
+
+        clearProfileBootstrapRetryState(bootstrapKey);
+
+        try {
+            skh.localStorage.setItem('sokohai_last_email', e);
+        } catch (storageError) {}
+
         window.closeAuthModal();
+
         setTimeout(function() {
-            if (typeof window.skhShowWelcomeAlert === 'function') {
-                window.skhShowWelcomeAlert(profilePatch.fullName || currentProfile.fullName || user.displayName);
-            }
+            try {
+                if (typeof window.skhShowWelcomeAlert === 'function') {
+                    window.skhShowWelcomeAlert(user.displayName || n);
+                }
+            } catch (welcomeError) {}
         }, 300);
-        console.log("Karibu " + (profilePatch.fullName || currentProfile.fullName || user.displayName));
-    } catch (error) {
-        // [AUTH 2026-11-24] bilingual, friendly messages instead of the raw Firebase text. A popup the user closed is a
-        // choice, not an error: no alert. Anything unknown gets a generic message; the detail goes to the console.
-        const c = String((error && error.code) || '');
-        const en = !!(window.SokoHaiLMS && window.SokoHaiLMS.lang === 'en');
-        if (c === 'auth/account-exists-with-different-credential') {
-            const credential = skh.GoogleAuthProvider.credentialFromError(error);
-            const email = normalizeAuthEmail(error?.customData?.email || error?.email);
-            pendingGoogleLink = credential && email ? { credential, email } : null;
-            if (typeof window.openAuthModal === 'function') window.openAuthModal();
-            const emailInput = document.getElementById('loginEmail');
-            if (emailInput && email) emailInput.value = email;
-            alert(en
-                ? (pendingGoogleLink ? 'This verified Google email already has an account. Sign in to that account with its password to securely link Google without changing its UID.' : 'This email already has an account. Sign in with its existing method; no account was merged or changed.')
-                : (pendingGoogleLink ? 'Barua pepe hii ya Google iliyothibitishwa tayari ina akaunti. Ingia kwenye akaunti hiyo kwa nenosiri lake ili kuunganisha Google kwa usalama bila kubadilisha UID.' : 'Barua pepe hii tayari ina akaunti. Ingia kwa njia yake ya awali; hakuna akaunti iliyounganishwa au kubadilishwa.'));
+
+    } catch (err) {
+        const plan = (typeof skh.planForAuthError === 'function')
+            ? skh.planForAuthError(err, { email: e })
+            : { action: 'fail', code: String((err && err.code) || '') };
+
+        if (plan.action === 'existing') {
+            alert(skh.identityMessage(lang, 'existingAccount'));
+
+            if (typeof window.toggleAuth === 'function') {
+                window.toggleAuth('login');
+            }
+            const loginEmail = document.getElementById('loginEmail');
+            if (loginEmail) loginEmail.value = plan.email || e;
             return;
         }
+
+        if (plan.code === 'auth/weak-password') {
+            alert(lang === 'en'
+                ? 'Password is too weak: use at least 8 characters.'
+                : 'Nenosiri ni dhaifu: tumia angalau herufi 8.');
+            return;
+        }
+
+        if (plan.code === 'auth/email-already-in-use') {
+            alert(skh.identityMessage(lang, 'existingAccount'));
+            if (typeof window.toggleAuth === 'function') {
+                window.toggleAuth('login');
+            }
+            const loginEmail = document.getElementById('loginEmail');
+            if (loginEmail) loginEmail.value = e;
+            return;
+        }
+
+        alert("Kosa: " + (err && err.message ? err.message : err));
+    }
+};
+window.getOptimizedImageUrl = skh.getOptimizedImageUrl;
+
+/* [IDENTITY UNIFICATION 2026-12-25] GOOGLE LOGIN = AKANUNTI MOJA.
+ *
+ *   KASORO LILILOTHIBITISHWA
+ *   `doGoogleLogin` ilifanya `signInWithPopup` pekee. Kama barua pepe ya Google
+ *   tayari ilikuwa na akaunti ya nenosiri, Firebase ilirudi
+ *   `auth/account-exists-with-different-credential` na msimbo ulionyesha alert
+ *   tu Ã¢â‚¬â€ "Akaunti yenye barua pepe hii tayari ipo. Ingia kwa barua pepe na
+ *   nenosiri." Hakuna `linkWithCredential`, hakuna `fetchSignInMethodsForEmail`,
+ *   hakuna `signInWithCredential` (hata import zilikuwa zipo nje).
+ *
+ *   Matokeo halisi: mtu mmoja, UID mbili. Kila bidhaa/huduma/usafiri/gumzo
+ *   alizochapisha kwa UID ya kwanza haikuonekana kwenye profile, dashboard,
+ *   search au marketplace ya UID ya pili Ã¢â‚¬â€ hasa "data iko kwenye mfumo mmoja
+ *   lakini hapo mengine".
+ *
+ *   SULUHISHO (njia inayoungwa mkono na Firebase, yenye uthibitisho wa ownership)
+ *   1. popup;
+ *   2. kama ipo mgongano: mtumiaji anathibitisha ownership kwa nenosiri lake
+ *      (au kwa kuingia kwa provider wa awali);
+ *   3. `linkWithCredential(currentUser, pendingCredential)` Ã¢â‚¬â€ pending credential
+ *      ndiyo ile Firebase imerithi kwenye kosa;
+ *   4. UID ya awali ibaki kuwa ile ya kudumu. Hakuna data inayohamishwa,
+ *      hakuna akaunti inayofutwa, hakuna profile ya pili.
+ *
+ *   KANUNI KAVU: hatuchukuii akaunti kwa barua pepe inayofanana bila uthibitisho.
+ *   Hatufikiri, hatuunganishi, na hatufuti UID bila mpango wa migration ulioidhinishwa.
+ */
+
+/** Kichwa cha maoni ya Google: onyesha barua pepe iliyojulikana kwa mgongano. */
+window.skhGoogleProvider = function skhGoogleProvider() {
+    const provider = new skh.GoogleAuthProvider();
+    try { provider.addScope('email'); } catch (e) {}
+    try { provider.addScope('profile'); } catch (e) {}
+    return provider;
+};
+/* [IDENTITY] Kidirisha cha nenosiri kinachotumika kuthibitisha ownership.
+ * Inarudi Promise<string|null>: null = mtumiaji alibatia (si kosa).
+ * Inaundwa kwa DOM API Ã¢â‚¬â€ hakuna innerHTML yenye data ya mtumiaji. */
+window.skhPromptPassword = function skhPromptPassword(opts) {
+    const o = opts || {};
+    const lang = o.lang === 'en' ? 'en' : 'sw';
+    return new Promise(function (resolve) {
+        let done = false;
+        const finish = function (value) {
+            if (done) return;
+            done = true;
+            try { document.removeEventListener('keydown', onKey); } catch (e) {}
+            if (box && box.parentNode) box.parentNode.removeChild(box);
+            resolve(value);
+        };
+        const onKey = function (ev) { if (ev && ev.key === 'Escape') finish(null); };
+
+        const old = document.getElementById('skhLinkPwd');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+
+        const box = document.createElement('div');
+        box.id = 'skhLinkPwd';
+        box.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(9,32,26,.55);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+        const card = document.createElement('div');
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        card.setAttribute('aria-labelledby', 'skhLinkPwdT');
+        card.style.cssText = 'background:#fff;border-radius:18px;padding:22px;width:min(440px,100%);font-family:Inter,system-ui,sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.25);';
+
+        const h = document.createElement('h3');
+        h.id = 'skhLinkPwdT';
+        h.style.cssText = 'margin:0 0 8px;color:#13231e;font-size:18px;';
+        h.textContent = o.title || skh.identityMessage(lang, 'linkNeeded');
+        card.appendChild(h);
+
+        if (o.email) {
+            const p = document.createElement('p');
+            p.style.cssText = 'margin:0 0 14px;color:#475569;font-size:14px;';
+            const b = document.createElement('b');
+            b.textContent = skh.maskEmail ? skh.maskEmail(o.email) : o.email;
+            p.appendChild(document.createTextNode(lang === 'en' ? 'Account: ' : 'Akaunti: '));
+            p.appendChild(b);
+            card.appendChild(p);
+        }
+
+        const input = document.createElement('input');
+        input.id = 'skhLinkPwdInput';
+        input.type = 'password';
+        input.autocomplete = 'current-password';
+        input.placeholder = lang === 'en' ? 'Your password' : 'Nenosiri lako';
+        input.setAttribute('aria-label', input.placeholder);
+        input.style.cssText = 'width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:12px;margin-bottom:10px;font-size:15px;';
+        card.appendChild(input);
+
+        const msg = document.createElement('p');
+        msg.id = 'skhLinkPwdMsg';
+        msg.setAttribute('role', 'alert');
+        msg.style.cssText = 'min-height:18px;margin:0 0 10px;color:#b91c1c;font-size:13px;';
+        card.appendChild(msg);
+
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:10px;';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = lang === 'en' ? 'Cancel' : 'Batia';
+        cancel.style.cssText = 'flex:0 0 auto;border:0;border-radius:999px;background:#e2e8f0;padding:11px 18px;font-weight:700;cursor:pointer;';
+        cancel.onclick = function () { finish(null); };
+        const submit = document.createElement('button');
+        submit.type = 'button';
+        submit.id = 'skhLinkPwdGo';
+        submit.textContent = o.submit || (lang === 'en' ? 'Link account' : 'Unganisha akaunti');
+        submit.style.cssText = 'flex:1 1 auto;border:0;border-radius:999px;background:#12946f;color:#fff;padding:13px;font-weight:800;font-size:15px;cursor:pointer;';
+        submit.onclick = function () {
+            const v = input.value || '';
+            if (v.length < 6) { msg.textContent = lang === 'en' ? 'That does not look like your password.' : 'Hili si nenosiri lako.'; return; }
+            submit.disabled = true;
+            finish(v);
+        };
+        input.addEventListener('keydown', function (ev) { if (ev && ev.key === 'Enter') { ev.preventDefault(); submit.click(); } });
+        row.appendChild(cancel);
+        row.appendChild(submit);
+        card.appendChild(row);
+        box.appendChild(card);
+        document.body.appendChild(box);
+        document.addEventListener('keydown', onKey);
+        try { input.focus(); } catch (e) {}
+    });
+};
+
+/* [IDENTITY] Rekodi ya mgongano wa utambulisho Ã¢â‚¬â€ KUKUSANYA PEKEE.
+ * Hatuhusu data yoyote: hatufikia, hatuhamishii na hatufuti. Mmiliki ndiye
+ * atakayekamilisha migration baada ya kupewa mpango na idhini. */
+window.skhReportIdentityConflict = function skhReportIdentityConflict(detail) {
+    const d = detail || {};
+    let entry = null;
+    try {
+        entry = { at: new Date().toISOString(), detail: d };
+        const key = 'skh_identity_conflicts';
+        let list = [];
+        try { list = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) {}
+        if (!Array.isArray(list)) list = [];
+        list.push(entry);
+        try { localStorage.setItem(key, JSON.stringify(list.slice(-50))); } catch (e) {}
+    } catch (e) {}
+    try { console.warn('[identity-conflict]', entry || d); } catch (e) {}
+    try { document.dispatchEvent(new CustomEvent('skh:identity-conflict', { detail: entry || d })); } catch (e) {}
+    return entry;
+};
+
+/* [IDENTITY] Kamilisha sesheni baada ya kuingia kwa Google (au baada ya kuunganisha).
+ * - barua pepe hupimwa na kusafishwa kwa muundo mmoja;
+ * - profile hujengwa mara moja tu, au kurekebishwa kwa merge (kamwe hufutwi);
+ * - njia zilizounganishwa hurekodiwa;
+ * - nakala ya profile (barua pepe ile, uid tofauti) hugunduliwa na KURIPOTIWA. */
+window.skhFinishIdentity = async function skhFinishIdentity(user, lang) {
+    if (!user || !user.uid) return false;
+
+    const email = (typeof skh.normalizeEmail === 'function')
+        ? skh.normalizeEmail(user.email)
+        : String(user.email || '').trim().toLowerCase();
+
+    const profileRef = skh.doc(skh.db, 'users', user.uid);
+
+    let snap;
+    try {
+        snap = await skh.getDoc(profileRef);
+    } catch (readError) {
+        try { console.warn('[GOOGLE-BOOTSTRAP] profile read failed', readError && readError.message); } catch (e) {}
+        return false;
+    }
+
+    if (!snap || typeof snap.exists !== 'function') {
+        try { console.warn('[GOOGLE-BOOTSTRAP] invalid profile snapshot'); } catch (e) {}
+        return false;
+    }
+
+    const exists = snap.exists();
+    const current = exists ? (snap.data() || {}) : {};
+    const patch = {};
+
+    if (typeof skh.linkProfilePatch === 'function') {
+        const linkedPatch = skh.linkProfilePatch(current, {
+            providerId: 'google.com',
+            email: email,
+            now: new Date().toISOString()
+        });
+
+        if (linkedPatch && typeof linkedPatch === 'object') {
+            Object.keys(linkedPatch).forEach(function (key) {
+                if (linkedPatch[key] !== undefined) patch[key] = linkedPatch[key];
+            });
+        }
+    }
+
+    if (email) patch.normalizedEmail = email;
+
+    const displayName = typeof user.displayName === 'string' ? user.displayName.trim() : '';
+    const photoURL = typeof user.photoURL === 'string' ? user.photoURL.trim() : '';
+
+    if (displayName && !(typeof current.fullName === 'string' && current.fullName.trim())) {
+        patch.fullName = displayName;
+    }
+    if (photoURL && !(typeof current.photoURL === 'string' && current.photoURL.trim())) {
+        patch.photoURL = photoURL;
+    }
+
+    const retryOptions = {
+        maxRetries: 5,
+        initialDelay: 1000,
+        maxDelay: 16000,
+        shouldRetry: (err) => {
+            const code = String((err && err.code) || '');
+            return code.includes('transaction') ||
+                code.includes('aborted') ||
+                code.includes('failed-precondition') ||
+                code === 'unavailable';
+        },
+        logPrefix: '[GOOGLE-BOOTSTRAP]'
+    };
+
+    const bootstrapKey = 'google_' + user.uid;
+
+    try {
+        if (!exists) {
+            await retryProfileBootstrap(bootstrapKey, async () => {
+                await skh.setDoc(profileRef, Object.assign({
+                    uid: user.uid,
+                    createdAt: new Date().toISOString(),
+                    walletBalance: 0,
+                    followers: [],
+                    following: []
+                }, patch));
+            }, retryOptions);
+        } else if (Object.keys(patch).length) {
+            await retryProfileBootstrap(bootstrapKey, async () => {
+                await skh.setDoc(profileRef, patch, { merge: true });
+            }, retryOptions);
+        }
+
+        clearProfileBootstrapRetryState(bootstrapKey);
+    } catch (bootstrapError) {
+        try { console.warn('[GOOGLE-BOOTSTRAP] profile write failed', bootstrapError && bootstrapError.message); } catch (e) {}
+        return false;
+    }
+
+    // Duplicate profile scan is report-only; never merge or migrate another UID.
+    if (email && typeof skh.detectDuplicateProfile === 'function') {
+        try {
+            const q = skh.query(
+                skh.collection(skh.db, 'users'),
+                skh.where('normalizedEmail', '==', email),
+                skh.limit(5)
+            );
+            const res = await skh.getDocs(q);
+
+            res.forEach(function (d) {
+                if (d.id === user.uid) return;
+
+                const data = d.data() || {};
+                const detail = skh.detectDuplicateProfile(
+                    { uid: user.uid, email: email },
+                    Object.assign({}, data, { uid: data.uid || d.id })
+                );
+
+                if (detail && detail.duplicate && typeof window.skhReportIdentityConflict === 'function') {
+                    window.skhReportIdentityConflict(detail);
+                }
+            });
+        } catch (duplicateError) {
+            // Best effort only: duplicate scan must not block successful sign-in.
+        }
+    }
+
+    return true;
+};
+/* [IDENTITY] Unganisha Google kwenye akaunti ALIYOPO (yenye data).
+ * Mtumiaji anathibitisha ownership kwa nenosiri; ndipo `linkWithCredential`.
+ * Inarudi true = sasa yuko kwenye akaunti yenye data. */
+window.skhLinkGoogleToExisting = async function skhLinkGoogleToExisting(plan, lang) {
+    const L = lang === 'en' ? 'en' : 'sw';
+    const email = plan && plan.email;
+    if (!email) { alert(skh.identityMessage(L, 'linkProviderOnly')); return false; }
+
+    // Njia gani akaunti hiyo inatumia? ([] = enumeration protection = hatujui.)
+    let methods = null;
+    if (typeof skh.fetchSignInMethodsForEmail === 'function') {
+        try {
+            const res = await skh.fetchSignInMethodsForEmail(skh.auth, email);
+            methods = skh.planForMethods(res && res.methods, { email: email });
+        } catch (eM) { methods = null; }
+    }
+    if (methods && methods.known && !methods.hasPassword) {
+        // Akaunti ya provider nyingine (mf. Facebook/phone). Hatuwezi kuthibitisha
+        // ownership hapa Ã¢â‚¬â€ mtumiaji anaingia kwa njia hiyo kwanza.
+        alert(skh.identityMessage(L, 'linkProviderOnly'));
+        return false;
+    }
+
+    const pwd = await window.skhPromptPassword({
+        lang: L,
+        email: email,
+        title: skh.identityMessage(L, 'linkNeeded'),
+        submit: L === 'en' ? 'Link account' : 'Unganisha akaunti'
+    });
+    if (!pwd) return false;                       // mtumiaji alibatia: si kosa
+
+    let cred = null;
+    try {
+        cred = await skh.signInWithEmailAndPassword(skh.auth, email, pwd);
+    } catch (e) {
+        const p2 = skh.planForAuthError(e, { email: email });
+        if (p2.action === 'bad-credentials') { alert(skh.identityMessage(L, 'linkBadPassword')); return false; }
+        alert(L === 'en' ? 'Could not sign in to that account. Try again.' : 'Imeshindikana kuingia kwenye akaunti hiyo. Jaribu tena.');
+        return false;
+    }
+    try { skh.localStorage.setItem('sokohai_last_email', email); } catch (e2) {}
+
+    // [IDENTITY] Rekodi mtumiaji halisi tunayemfikia. `skh.auth.currentUser` inaweza
+    // kutang'aa polepole baada ya link, na kutumia null hapa kungeacha profile
+    // isiyosajiliwa. Hii ni akaunti yenye data Ã¢â‚¬â€ ndiyo inayotakiwa.
+    window.skhLinkedUser = cred.user || null;
+
+    if (!plan.pendingCredential || typeof skh.linkWithCredential !== 'function') {
+        // Hatuna pending credential (mf. enumeration protection). Sasa yuko kwenye
+        // akaunti ALIYOPO Ã¢â‚¬â€ ambayo ndiyo yenye data. Hilo ndilo lengo la kweli.
+        alert(skh.identityMessage(L, 'linkDone'));
+        return true;
+    }
+    try {
+        await skh.linkWithCredential(cred.user, plan.pendingCredential);
+        window.skhLinkedUser = (skh.auth && skh.auth.currentUser) || cred.user || null;
+        alert(skh.identityMessage(L, 'linkDone'));
+        return true;
+    } catch (e) {
+        const code = String((e && e.code) || '');
+        if (code === 'auth/provider-already-linked') { alert(skh.identityMessage(L, 'linkDone')); return true; }
+        if (code === 'auth/credential-already-in-use') {
+            /* Utambulisho wa Google tayari umeunganishwa na UID nyingine Ã¢â‚¬â€
+             * nakala ya zamani. Tunabaki kwenye akaunti yenye data na KURIPOTI.
+             * Hatufikia, hatuhamishii na hatufuti kitu chochote. */
+            window.skhReportIdentityConflict({
+                reason: 'google-credential-already-in-use',
+                email: email,
+                signedInUid: (cred.user && cred.user.uid) || null,
+                pendingCredentialUid: (plan.pendingCredential && plan.pendingCredential.uid) || null
+            });
+            alert(L === 'en'
+                ? 'Your Google identity is already linked to another SokoHai account. Your current account is safe Ã¢â‚¬â€ support will help you consolidate it.'
+                : 'Utambulisho wako wa Google tayari umeunganishwa na akaunti nyingine ya SokoHai. Akaunti yako ya sasa iko salama Ã¢â‚¬â€ msaada utakusaidia kuikusanya.');
+            return true;
+        }
+        try { console.warn('[google-link]', code, e && e.message); } catch (e2) {}
+        alert(L === 'en' ? 'Could not link Google right now. Try again later.' : 'Imeshindikana kuunganisha Google kwa sasa. Jaribu tena baadaye.');
+        return false;
+    }
+};
+
+window.doGoogleLogin = async function() {
+    const lang = (window.SokoHaiLMS && window.SokoHaiLMS.lang === 'en') ? 'en' : 'sw';
+    const provider = window.skhGoogleProvider ? window.skhGoogleProvider() : new skh.GoogleAuthProvider();
+    let result;
+    try {
+        result = await skh.signInWithPopup(skh.auth, provider);
+    } catch (error) {
+        // [IDENTITY] Mgongano wa barua pepe => JARIBU KUUNGANISHA, si kuacha.
+        const plan = (typeof skh.planForAuthError === 'function')
+            ? skh.planForAuthError(error)
+            : { action: 'fail', code: String((error && error.code) || '') };
+        if (plan.action === 'cancelled') return;
+        if (plan.action === 'link') {
+            const linked = await window.skhLinkGoogleToExisting(plan, lang);
+            if (linked) {
+                // [IDENTITY] Tumia mtumiaji aliyethibitishwa wakati wa kuunganisha;
+                // `skh.auth.currentUser` ni ya akiba tu.
+                const who = window.skhLinkedUser || (skh.auth && skh.auth.currentUser) || null;
+                const identityReady = await window.skhFinishIdentity(who, lang);
+                if (!identityReady) {
+                    alert(lang === 'en'
+                        ? 'Google was authenticated, but your profile could not be verified. Please try again.'
+                        : 'Google imethibitishwa, lakini profile yako haikuweza kuthibitishwa. Tafadhali jaribu tena.');
+                    return;
+                }
+                window.closeAuthModal();
+            }
+            return;
+        }
+        // [AUTH 2026-11-24] bilingual, friendly messages instead of the raw Firebase text.
+        const en = lang === 'en';
+        const c = plan.code || String((error && error.code) || '');
         const M = {
             'auth/popup-closed-by-user': null, 'auth/cancelled-popup-request': null, 'auth/user-cancelled': null,
             'auth/popup-blocked': en ? 'Your browser blocked the Google sign-in window. Allow pop-ups for this site, then try again.' : 'Browser imezuia dirisha la kuingia kwa Google. Ruhusu pop-ups kwa tovuti hii, kisha ujaribu tena.',
             'auth/unauthorized-domain': en ? 'Google sign-in is not enabled for this web address yet. Use email and password for now.' : 'Kuingia kwa Google bado hakujawezeshwa kwa anwani hii ya tovuti. Kwa sasa tumia barua pepe na nenosiri.',
             'auth/operation-not-allowed': en ? 'Google sign-in is not enabled yet. Use email and password for now.' : 'Kuingia kwa Google bado hakujawezeshwa. Kwa sasa tumia barua pepe na nenosiri.',
-            'auth/account-exists-with-different-credential': en ? 'An account with this email already exists. Sign in with email and password.' : 'Akaunti yenye barua pepe hii tayari ipo. Ingia kwa barua pepe na nenosiri.',
             'auth/network-request-failed': en ? 'No connection. Check your internet and try again.' : 'Hakuna mtandao. Angalia intaneti kisha ujaribu tena.',
             'auth/too-many-requests': en ? 'Too many attempts. Try again later.' : 'Majaribio mengi mno. Jaribu tena baadaye.',
             'auth/user-disabled': en ? 'This account has been disabled. Contact SokoHai support.' : 'Akaunti hii imezimwa. Wasiliana na msaada wa SokoHai.'
@@ -400,7 +851,24 @@ window.doGoogleLogin = async function() {
         try { console.warn('[google-login]', c, error && error.message); } catch (e) {}
         if (Object.prototype.hasOwnProperty.call(M, c)) { if (M[c]) alert(M[c]); return; }
         alert(en ? 'Google sign-in failed. Please try again.' : 'Kuingia kwa Google kumeshindikana. Jaribu tena.');
+        return;
     }
+
+    // [IDENTITY] Mafanikio: profile moja kwa UID hii, barua pepe iliyosafishwa.
+    const identityReady = await window.skhFinishIdentity(result.user, lang);
+    if (!identityReady) {
+        alert(lang === 'en'
+            ? 'Google was authenticated, but your profile could not be verified. Please try again.'
+            : 'Google imethibitishwa, lakini profile yako haikuweza kuthibitishwa. Tafadhali jaribu tena.');
+        return;
+    }
+    window.closeAuthModal();
+    setTimeout(function () {
+        if (typeof window.skhShowWelcomeAlert === 'function') {
+            window.skhShowWelcomeAlert(result.user.displayName);
+        }
+    }, 300);
+    console.log("Karibu " + result.user.displayName);
 };
 
 /* [R15 2026-11-13] Kurejesha akaunti.
@@ -449,7 +917,7 @@ window.skhOpenPasswordReset = async function (oobCode) {
     if (!box) { box = document.createElement('div'); box.id = 'skhResetPass'; document.body.appendChild(box); }
     box.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(9,32,26,.55);display:flex;align-items:center;justify-content:center;padding:16px;';
     const card = (inner) => '<div role="dialog" aria-modal="true" aria-labelledby="skhRpT" style="background:#fff;border-radius:18px;padding:22px;width:min(400px,100%);font-family:Inter,system-ui,sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.25);">' + inner + '</div>';
-    box.innerHTML = card('<p style="margin:0;color:#475569;">Inakagua link…</p>');
+    box.innerHTML = card('<p style="margin:0;color:#475569;">Inakagua linkÃ¢â‚¬Â¦</p>');
     let email = '';
     try { email = await skh.verifyPasswordResetCode(skh.auth, oobCode); }
     catch (e) { box.innerHTML = card('<h3 id="skhRpT" style="margin:0 0 8px;color:#13231e;">Badili nenosiri</h3><p id="skhRpMsg" style="color:#b91c1c;margin:0 0 14px;">' + skhResetErr(e) + '</p><button type="button" onclick="document.getElementById(\'skhResetPass\').remove()" style="border:0;border-radius:999px;background:#e2e8f0;padding:10px 18px;font-weight:700;cursor:pointer;">Funga</button>'); return; }
@@ -464,7 +932,7 @@ window.skhOpenPasswordReset = async function (oobCode) {
         const p1 = document.getElementById('skhRpP1').value, p2 = document.getElementById('skhRpP2').value, msg = document.getElementById('skhRpMsg');
         if (p1.length < 8) { msg.textContent = 'Nenosiri lazima liwe na angalau herufi 8.'; return; }
         if (p1 !== p2) { msg.textContent = 'Manenosiri hayafanani.'; return; }
-        this.disabled = true; this.textContent = 'Inahifadhi…';
+        this.disabled = true; this.textContent = 'InahifadhiÃ¢â‚¬Â¦';
         try {
             await skh.confirmPasswordReset(skh.auth, oobCode, p1);
             try { history.replaceState(null, '', location.pathname); } catch (e) {}
@@ -730,8 +1198,8 @@ if(!title || price <= 0 || (productType !== 'digital' && !loc) || (visibility !=
             if(!discVal && !hasTierText) { alert("Weka kiasi cha punguzo kwa Wholesale, au tiers za bei (mf. 5:22000; 20:19000)."); return; }
             const minQtyEl = document.getElementById('wsMinQty');
             const minQty = minQtyEl ? (parseInt(minQtyEl.value) || 0) : 0;
-            if(!minQty || minQty <= 0) { alert("Weka IDADI YA CHINI ya jumla (minQty) — mfano: 10."); return; }
-            // [§19] Tiers text: "minQty:bei; minQty:bei" → modeData.tiers[].
+            if(!minQty || minQty <= 0) { alert("Weka IDADI YA CHINI ya jumla (minQty) Ã¢â‚¬â€ mfano: 10."); return; }
+            // [Ã‚Â§19] Tiers text: "minQty:bei; minQty:bei" Ã¢â€ â€™ modeData.tiers[].
             // Frontend isivunje: ukifanya uchakataji vibaya, tutaonyesha kwa
             // muuzaji (si kuandika mbaya backend).
             const tiersEl = document.getElementById('wsTiersText');
@@ -770,7 +1238,7 @@ if(!title || price <= 0 || (productType !== 'digital' && !loc) || (visibility !=
     // told the seller the wrong thing and hid the real cause.
     skh.setLoading('btnSeller', true, ' INAPANDISHA PICHA...');
     if (typeof window.sokohaiToast === 'function') {
-        window.sokohaiToast('Inapanda picha… subiri kidogo.', 'info', 3000);
+        window.sokohaiToast('Inapanda pichaÃ¢â‚¬Â¦ subiri kidogo.', 'info', 3000);
     }
     var uploadOutcome = { urls: [], attempted: 0, failed: [] };
     try {
@@ -798,7 +1266,7 @@ if(!title || price <= 0 || (productType !== 'digital' && !loc) || (visibility !=
         var firstErr = uploadOutcome.failed && uploadOutcome.failed[0];
         if (uploadOutcome.failed && uploadOutcome.failed.length) {
             window.alert('Picha haikupandishwa.\n\nSababu: ' + (firstErr.error || 'kosa la mtandao') +
-                '\n\nBidhaa yako bado ipo kwenye fomu — jaribu tena bila kuandika upya.');
+                '\n\nBidhaa yako bado ipo kwenye fomu Ã¢â‚¬â€ jaribu tena bila kuandika upya.');
         } else if (!pickerCount) {
             window.alert('Weka angalau picha 1 ya bidhaa.\n\nBonyeza "Chagua kutoka galari" au "Piga picha".');
         } else {
@@ -809,7 +1277,7 @@ if(!title || price <= 0 || (productType !== 'digital' && !loc) || (visibility !=
     if (uploadOutcome.failed && uploadOutcome.failed.length) {
         // Partial success: publish with the photos that made it, and say so.
         try {
-            window.sokohaiToast('Picha ' + uploadOutcome.failed.length + ' hazikupanda — bidhaa itatumia zilizofanikiwa.', 'warn', 5000);
+            window.sokohaiToast('Picha ' + uploadOutcome.failed.length + ' hazikupanda Ã¢â‚¬â€ bidhaa itatumia zilizofanikiwa.', 'warn', 5000);
         } catch (e) {}
     }
 
@@ -837,7 +1305,7 @@ if(!title || price <= 0 || (productType !== 'digital' && !loc) || (visibility !=
         buyPrice: buyPrice,
         category: category,
         subCategory: subCategory,
-        // [2026-11-06] Canonical product type chosen via the taxonomy search (owner 01–44).
+        // [2026-11-06] Canonical product type chosen via the taxonomy search (owner 01Ã¢â‚¬â€œ44).
         ...skhTaxonomyProductType(category, subCategory),
         filters: itemFilters,
         ...structuredFields,
@@ -846,10 +1314,10 @@ if(!title || price <= 0 || (productType !== 'digital' && !loc) || (visibility !=
         // [LOCATION 2026-11-21] verified ISO country (+ a region of that country) chosen by the seller; {} when not chosen
         ...((typeof window.skhListingCountryFields === 'function') ? window.skhListingCountryFields('prod') : {}),
         warehouseZone: whZone, // Hifadhi eneo la rafu ghala
-        // [PRIVACY 2026-11-21] Listings are public: store an APPROXIMATE area (2 decimals ≈ 1 km), never the
+        // [PRIVACY 2026-11-21] Listings are public: store an APPROXIMATE area (2 decimals Ã¢â€°Ë† 1 km), never the
         // seller's exact GPS position. "Karibu nawe" distance sorting keeps working at this precision.
         // [LOCATION 2026-11-21] ...and only from a FRESH, accurate GPS fix of this device (never a stale, manual or
-        // borrowed position — those put listings in the wrong place). No fix -> no coords; the typed location still shows.
+        // borrowed position Ã¢â‚¬â€ those put listings in the wrong place). No fix -> no coords; the typed location still shows.
         coords: (typeof window.skhListingCoords === 'function') ? window.skhListingCoords() : null,
         image: mainImage,
         imagesArray: imageUrls,
@@ -913,7 +1381,7 @@ isOffline: (visibility === 'offline_only' || visibility === 'hybrid'),
                 });
             } catch (e) { console.warn('[publish-outbox] attach:', e && e.message); }
             alert('Bidhaa yako imehifadhiwa kwenye kifaa chako.\n\n' +
-                'Itachapishwa sokoni mtandao ukipatikana — huna haja ya kuandika tena.\n' +
+                'Itachapishwa sokoni mtandao ukipatikana Ã¢â‚¬â€ huna haja ya kuandika tena.\n' +
                 'Unaweza kuiona kwenye "Bidhaa Zangu" ikiwa na alama ya kusubiri.');
             if (typeof window.skhSellerAfterSave === 'function') window.skhSellerAfterSave({ location: loc });
             try { if (window.skhClearPickedPhotos && window.skhClearPickedPhotos['prodImage']) window.skhClearPickedPhotos['prodImage'](); } catch (e) {}
@@ -943,12 +1411,12 @@ isOffline: (visibility === 'offline_only' || visibility === 'hybrid'),
             });
         } catch (e) {
             /* [2026-11-01] Bidhaa ILIUNDWA. Zamani tulirudi nyuma na kumwambia
-               mtumiaji "jaribu tena" — hiyo ilizalisha bidhaa ya PILI kila mara.
+               mtumiaji "jaribu tena" Ã¢â‚¬â€ hiyo ilizalisha bidhaa ya PILI kila mara.
                Sasa tunamalizia mchakato na kueleza ukweli kuhusu stock. */
             console.error('[product-opening-stock]', e);
             openingStockNote = '\n\nKumbuka: stock ya kuanzia haijathibitishwa na server. ' +
                 'Angalia stock ya bidhaa kabla ya kuongeza tena. Usirudie kuichapisha (ingekuwa bidhaa ya pili). ' +
-                'Bidhaa Zangu → Stock. ' + (typeof window.skhFnErrText === 'function' ? window.skhFnErrText(e, 'inventoryAdjust') : 'Jaribu tena baadaye.');
+                'Bidhaa Zangu Ã¢â€ â€™ Stock. ' + (typeof window.skhFnErrText === 'function' ? window.skhFnErrText(e, 'inventoryAdjust') : 'Jaribu tena baadaye.');
         }
         let builderIncomplete = '';
         // [REPAIR 2026-10 B-07] The builder's own authority (collect/stockRequests)
@@ -983,7 +1451,7 @@ isOffline: (visibility === 'offline_only' || visibility === 'hybrid'),
            warning and then a full-success message). One honest message instead. */
         const doneMsg = builderIncomplete
             ? (isStoreOnly ? ' Bidhaa imehifadhiwa kwenye Inventory' : ' Bidhaa imechapishwa sokoni') +
-              ', LAKINI SKU/variants hazijakamilika: ' + builderIncomplete + '.\n\nFungua Bidhaa Zangu → Edit ukamilishe (usiichapishe upya — ingekuwa bidhaa ya pili).' + openingStockNote
+              ', LAKINI SKU/variants hazijakamilika: ' + builderIncomplete + '.\n\nFungua Bidhaa Zangu Ã¢â€ â€™ Edit ukamilishe (usiichapishe upya Ã¢â‚¬â€ ingekuwa bidhaa ya pili).' + openingStockNote
             : (isStoreOnly
                 ? " Bidhaa imehifadhiwa kikamilifu kwenye Inventory ya duka!"
                 : " Bidhaa imechapishwa kikamilifu kwenye Soko la Mtandaoni!") + openingStockNote;
@@ -1008,10 +1476,10 @@ isOffline: (visibility === 'offline_only' || visibility === 'hybrid'),
         }
     }
     // [FIX 2026-11-17] Kama saveData kurudisha null (haujakubalika na mahiri,
-    // mtandao umeanguka, n.k.), subiri hapa — usiifanye reset au close modals
+    // mtandao umeanguka, n.k.), subiri hapa Ã¢â‚¬â€ usiifanye reset au close modals
     // ili mtumiaji asiweze kuona fomu yalimwisha lakini bidhaa haijasukumwa.
     /* [REMEDIATION 2026-11-20] saveData returned null (refused / no network): the form stays filled, but the
-       button must be usable again — it used to stay disabled on "INACHAPISHA..." so the seller could not retry. */
+       button must be usable again Ã¢â‚¬â€ it used to stay disabled on "INACHAPISHA..." so the seller could not retry. */
     skh.setLoading('btnSeller', false, ' CHAPISHA BIDHAA SOKONI');
     window.skhUpdateSellerSubmitLabel();
     if(!docId) return;
@@ -1048,7 +1516,7 @@ window.submitRating = async function() {
         if (uploadedPhotoUrl) media.push(uploadedPhotoUrl);
         if (videoUrl && /^https:\/\/[^\s"'<>]+$/.test(videoUrl)) media.push(videoUrl);
 
-        // 3. [REVIEWS 2026-09] verifiedPurchase ni SERVER-ONLY — tunatumia
+        // 3. [REVIEWS 2026-09] verifiedPurchase ni SERVER-ONLY Ã¢â‚¬â€ tunatumia
         //    server callable `reviewsPublish` (ina-stamp badge kutoka oda halisi).
         let verified = null;
         try {
@@ -1087,7 +1555,7 @@ window.submitRating = async function() {
                 at: new Date().toISOString()
             }, { merge: true });
         } catch (eActivity) {}
-        alert(verified ? " Asante kwa tathmini yako! ( Umenunua — imethibitishwa)" : " Asante kwa tathmini yako! Picha yako itaonekana kwa wateja wengine.");
+        alert(verified ? " Asante kwa tathmini yako! ( Umenunua Ã¢â‚¬â€ imethibitishwa)" : " Asante kwa tathmini yako! Picha yako itaonekana kwa wateja wengine.");
         document.getElementById('ratingModal').style.display = 'none';
         
     } catch(e) {
@@ -1312,7 +1780,7 @@ window.submitDelivery = async function(event) {
             online: true, // Anaonekana live kuanzia sasa
             status: "available",
             availabilityStatus: "available",
-            // [NEGO LOCK §21/§22] Transporter Settings — msafiri anajiamulia.
+            // [NEGO LOCK Ã‚Â§21/Ã‚Â§22] Transporter Settings Ã¢â‚¬â€ msafiri anajiamulia.
             // Field hii ndiyo kweli ambayo Backend Gate inaitafuta (34-chat-core).
             negotiationAllowed: (function(){ var el = document.getElementById('delNegoAllowed'); return el ? !!el.checked : true; })(),
             createdAt: new Date().toISOString()
@@ -1432,7 +1900,7 @@ window.broadcastRideRequest = async function() {
     btn.disabled = true;
 
     // --- SOKOHAI TOKEN GENERATION (ANTI-FRAUD LOGISTICS CHAIN) ---
-    // [CUSTODY 2026-09] Tokeni za zamani za tarakimu 4 (Math.random) zimeondolewa —
+    // [CUSTODY 2026-09] Tokeni za zamani za tarakimu 4 (Math.random) zimeondolewa Ã¢â‚¬â€
     // zilikuwa rahisi kubahatisha (1234/0000). Sasa tunatumia tokeni SALAMA
     // (crypto-random 8 hex). Token A (PK) itazalishwa TENA kwa usalama na SERVER
     // (deliveryGenerateToken) mara dereva atakapokubali safari; hii hapa ni ya
@@ -1440,7 +1908,7 @@ window.broadcastRideRequest = async function() {
     const tokenA = "";                        // PK inazalishwa baada ya ACCEPT (server)
     const tokenB = "";                        // TR inazalishwa kwenye handover (server)
     // [CUSTODY PHASE B 2026-09] Token C (DL) inaundwa na SERVER
-    // (deliveryGenerateToken kind=transfer) BAADA ya kuunda safari — tazama chini.
+    // (deliveryGenerateToken kind=transfer) BAADA ya kuunda safari Ã¢â‚¬â€ tazama chini.
 
     // Vuta picha na maelezo kutoka kwenye kadi iliyofunguliwa kama ipo kwenye memory
     const productDataRaw = sessionStorage.getItem('leg_construction');
@@ -1457,8 +1925,8 @@ window.broadcastRideRequest = async function() {
         } catch(e) { console.log(e); }
     }
 
-    // [R8 TRANSPORT §31-§35 DIRECT BOOKING 2026-09] Mteja alianzia kotlinx na
-    // DETAIL ya transporter (chaguo lake: ‘Omba Usafiri’) — hakuna negotiation.
+    // [R8 TRANSPORT Ã‚Â§31-Ã‚Â§35 DIRECT BOOKING 2026-09] Mteja alianzia kotlinx na
+    // DETAIL ya transporter (chaguo lake: Ã¢â‚¬ËœOmba UsafiriÃ¢â‚¬â„¢) Ã¢â‚¬â€ hakuna negotiation.
     // Ambatsha preferredDriverId+notification (il ilk Request Inbox ya TRANSPORTER).
     let preferredDriverId = null, preferredDriverName = '';
     try {
@@ -1498,8 +1966,8 @@ window.broadcastRideRequest = async function() {
 
             status: "searching", // Dereva anatafutwa
 
-            // [R8 §31 DIRECT BOOKING] transporter allychaguliwa na mteja
-            // (DETAILS-'Omba Usafiri') — anaiona kwenye Request Inbox yake
+            // [R8 Ã‚Â§31 DIRECT BOOKING] transporter allychaguliwa na mteja
+            // (DETAILS-'Omba Usafiri') Ã¢â‚¬â€ anaiona kwenye Request Inbox yake
             // (27-route-dispatch inayo 'bila target' kwa madereva WAORORIJWA
             // wakiwa wamefuliza, na kwa wedge wengine kwa soko la kazi).
             preferredDriverId: preferredDriverId,
@@ -1509,11 +1977,11 @@ window.broadcastRideRequest = async function() {
             // [CUSTODY 2026-09] PK (pickup) na TR (handover) zinaundwa na SERVER
             // kwenye hatua sahihi (ACCEPT -> PK; handover -> TR). DL (delivery) ni ya
             // mpokeaji wa mwisho. Tokeni zote ni SALAMA (crypto-random), si 4-digit.
-            pickupToken: null,             // Token A — itaundwa baada ya ACCEPT (server)
+            pickupToken: null,             // Token A Ã¢â‚¬â€ itaundwa baada ya ACCEPT (server)
             pickupTokenStatus: 'unissued',
-            handoverToken: null,           // Token B — itaundwa kwenye handover (server)
+            handoverToken: null,           // Token B Ã¢â‚¬â€ itaundwa kwenye handover (server)
             handoverTokenStatus: 'unissued',
-            // Token C (DL) — mpokeaji wa mwisho. Inatolewa na SERVER hapa chini;
+            // Token C (DL) Ã¢â‚¬â€ mpokeaji wa mwisho. Inatolewa na SERVER hapa chini;
             // HAKUNA plaintext ya transferCode inayoandikwa kwenye ride doc.
             transferTokenStatus: 'unissued',
             
@@ -1523,7 +1991,7 @@ window.broadcastRideRequest = async function() {
         });
 
         // [ROUTE DISPATCH] Arifu vyombo vya usafiri vyenye route husika
-        // (au Mawakala wa SokoHai kama hakuna dereva) — 27-route-dispatch.js
+        // (au Mawakala wa SokoHai kama hakuna dereva) Ã¢â‚¬â€ 27-route-dispatch.js
         if (typeof window.skhDispatchRideToCarriers === 'function') {
             window.skhDispatchRideToCarriers({
                 customerId: skh.currentUser.uid,
@@ -1543,7 +2011,7 @@ window.broadcastRideRequest = async function() {
         sessionStorage.removeItem('chain_cargo_name');
         sessionStorage.removeItem('chain_old_ride_id');
 
-        // [R8 §31 DIRECT BOOKING] Notification kwa TRANSPORTER aliyechaguliwa
+        // [R8 Ã‚Â§31 DIRECT BOOKING] Notification kwa TRANSPORTER aliyechaguliwa
         // na mteja (Direct booking kwa Details-'Omba Usafiri'). HUO ni booking
         // request ya knotazi, haitegemei majadiliano. Backend-helpers za zamani
         // (preferredDriverId kwenye rideRequest) zimbo.
@@ -1552,7 +2020,7 @@ window.broadcastRideRequest = async function() {
                 await skh.addDoc(skh.collection(skh.db, 'notifications'), {
                     userId: preferredDriverId,
                     title: 'Ombi jipya la usafirishaji',
-                    body: (skh.currentUser.displayName || 'Mteja') + ' · ' + (fromLoc || '') + ' → ' + (toLoc || ''),
+                    body: (skh.currentUser.displayName || 'Mteja') + ' Ã‚Â· ' + (fromLoc || '') + ' Ã¢â€ â€™ ' + (toLoc || ''),
                     type: 'delivery', rideId: rideDocRef.id,
                     createdAt: new Date().toISOString(), read: false
                 });
@@ -1566,7 +2034,7 @@ window.broadcastRideRequest = async function() {
             if (minted && minted.ok) tokenC = minted.token;
         }
 
-        alert(` OMBI LIMERUSHWA SOKONI!\n\n• Token ya Kuchukulia Mzigo (Token A - PK): itaundwa kiusalama pindi dereva atakapokubali safari.\n• Token ya Mwisho (Token C - DL): ${tokenC || '(itazalishwa — fungua tracking kuiona)'}\n\nHifadhi Token C hii kwa usalama — utamkabidhi dereva anapokuletea mzigo.`);
+        alert(` OMBI LIMERUSHWA SOKONI!\n\nÃ¢â‚¬Â¢ Token ya Kuchukulia Mzigo (Token A - PK): itaundwa kiusalama pindi dereva atakapokubali safari.\nÃ¢â‚¬Â¢ Token ya Mwisho (Token C - DL): ${tokenC || '(itazalishwa Ã¢â‚¬â€ fungua tracking kuiona)'}\n\nHifadhi Token C hii kwa usalama Ã¢â‚¬â€ utamkabidhi dereva anapokuletea mzigo.`);
         closeModals();
         loadBuyerOrdersWithTracking(); // Fungua mnyororo kuona tracking
     } catch(e) {
@@ -1624,7 +2092,7 @@ window.addEventListener('scroll', () => {
             return;
         }
         // [PHASE 5.8] hysteresis: mabadiliko madogo (<10px) hayabadilishi hali
-        // (kabla: jitter ya 1px ilikuwa inarudisha upau mara moja — flicker)
+        // (kabla: jitter ya 1px ilikuwa inarudisha upau mara moja Ã¢â‚¬â€ flicker)
         if (Math.abs(currentScrollY - skh.lastScrollY) < 10 && currentScrollY > 80) return;
         
         // Tunashika vile vitu tunavyotaka kuvificha
@@ -1659,16 +2127,16 @@ window.addEventListener('scroll', () => {
     });
 
 /* ============================================================================
-   [BOTTOM NAV · SCROLL SLIDE · 2026-11-01]
+   [BOTTOM NAV Ã‚Â· SCROLL SLIDE Ã‚Â· 2026-11-01]
    Upau wa chini (Home/Bidhaa/Huduma/Usafiri/Chat + kitufe cha "Uza") unajificha
-   unaposhuka chini, na unarudi mara mtu anapovuta juu — kama Facebook.
+   unaposhuka chini, na unarudi mara mtu anapovuta juu Ã¢â‚¬â€ kama Facebook.
 
    Kanuni zilizowekwa kwa makusudi:
-     · mtu akiwa karibu na juu ya ukurasa (chini ya 60px) upau UNAONEKANA KILA MARA;
-     · ukurasa usioweza kuscroll → upau haufichwi kamwe;
-     · ukifika mwisho wa ukurasa → upau unarudi (usimzuie mtu kugusa kitu cha mwisho);
-     · mabadiliko madogo (<8px) hayabadilishi hali (hakuna kutetemeka);
-     · hubadilisha class pekee; nafasi ya ukurasa (padding-bottom) haibadiliki,
+     Ã‚Â· mtu akiwa karibu na juu ya ukurasa (chini ya 60px) upau UNAONEKANA KILA MARA;
+     Ã‚Â· ukurasa usioweza kuscroll Ã¢â€ â€™ upau haufichwi kamwe;
+     Ã‚Â· ukifika mwisho wa ukurasa Ã¢â€ â€™ upau unarudi (usimzuie mtu kugusa kitu cha mwisho);
+     Ã‚Â· mabadiliko madogo (<8px) hayabadilishi hali (hakuna kutetemeka);
+     Ã‚Â· hubadilisha class pekee; nafasi ya ukurasa (padding-bottom) haibadiliki,
        kwa hiyo hakuna kuruka kwa maudhui (layout shift) wala kufunikwa kwa maandishi.
    ============================================================================ */
 (function skhBottomNavAutoHide() {
@@ -1704,17 +2172,17 @@ window.addEventListener('scroll', () => {
         var limit = maxScroll();
         var delta = y - lastY;
 
-        // hakuna mahali pa kuscroll, au tuko juu kabisa → onyesha
+        // hakuna mahali pa kuscroll, au tuko juu kabisa Ã¢â€ â€™ onyesha
         if (limit <= 80 || y <= TOP_ALWAYS) { lastY = y; apply(false); return; }
-        // mwisho wa ukurasa → onyesha (tusimzuie mtu kugusa nav)
+        // mwisho wa ukurasa Ã¢â€ â€™ onyesha (tusimzuie mtu kugusa nav)
         // 80px si "karibu" tu: picha za feed zinazoanza kuonekana hubadilisha
         // urefu wa ukurasa, kwa hiyo scroll ya mwisho mara nyingi inaishia
         // px chache kabla ya maxY halisi.
         if (y >= limit - 80) { lastY = y; apply(false); return; }
         if (Math.abs(delta) < HYSTERESIS) return;
 
-        if (delta > 0 && y > HIDE_AFTER) apply(true);   // anashuka chini → ficha
-        else if (delta < 0) apply(false);               // anavuta juu → rudisha
+        if (delta > 0 && y > HIDE_AFTER) apply(true);   // anashuka chini Ã¢â€ â€™ ficha
+        else if (delta < 0) apply(false);               // anavuta juu Ã¢â€ â€™ rudisha
 
         lastY = y;
     }
@@ -1748,7 +2216,7 @@ window.addEventListener('scroll', () => {
 
 /* ============================================================================
    [UI 2026-11-16] UPAU WA JUU (top nav) UNARUDI UKIVUTA JUU
-   Tatizo: .sticky-top-section ilikuwa position:relative (css/57) — ilitoka nje ya skrini
+   Tatizo: .sticky-top-section ilikuwa position:relative (css/57) Ã¢â‚¬â€ ilitoka nje ya skrini
    ukishuka chini na HAIKURUDI hadi urudi juu kabisa ("top nav inapotea"). Sasa ni sticky
    (css/72) na, kama upau wa chini: inajificha unaposhuka (inaacha nafasi ya picha) na
    inarudi MARA MOJA unapovuta juu kidogo. Juu ya ukurasa / ukurasa mfupi -> inaonekana daima.
@@ -1810,7 +2278,7 @@ window.skhWsTierIssues = function (retail, tiers) {
     var msgs = { MIN_QTY_BELOW_2: 'idadi ya chini iwe 2 au zaidi', PRICE_REQUIRED: 'weka bei', NOT_BELOW_RETAIL: 'bei ya jumla iwe chini ya bei ya rejareja', MIN_QTY_NOT_INCREASING: 'idadi zisijirudie (kila ngazi iwe kubwa kuliko iliyotangulia)', PRICE_RISES: 'bei isipande kadri idadi inavyoongezeka' };
     var issues = core.validateTiers(retail, tiers);
     if (!issues.length) return '';
-    return 'Tiers za jumla zina tatizo:\n' + issues.map(function (i) { return '• Ngazi ' + (i.index + 1) + ' (' + tiers[i.index].minQty + ':' + tiers[i.index].price + '): ' + (msgs[i.code] || i.code); }).join('\n');
+    return 'Tiers za jumla zina tatizo:\n' + issues.map(function (i) { return 'Ã¢â‚¬Â¢ Ngazi ' + (i.index + 1) + ' (' + tiers[i.index].minQty + ':' + tiers[i.index].price + '): ' + (msgs[i.code] || i.code); }).join('\n');
 };
 window.skhWsTierPreview = function (textId, priceId, previewId) {
     var box = document.getElementById(previewId); if (!box) return;
@@ -1823,5 +2291,5 @@ window.skhWsTierPreview = function (textId, priceId, previewId) {
     var esc = function (v) { return skh.skhEscape(String(v)); };
     box.innerHTML = (issue ? '<div class="ws-tier-issue">' + esc(issue).replace(/\n/g, '<br>') + '</div>' : '')
         + '<div class="ws-tier-head">Mnunuzi ataona:</div>'
-        + rows.map(function (r) { return '<div class="ws-tier-row"><span>' + (r.to ? r.from + '–' + r.to : r.from + '+') + ' vipande</span><b>TSh ' + Number(r.price).toLocaleString() + '</b><small>' + (r.retail ? 'rejareja' : 'jumla') + '</small></div>'; }).join('');
+        + rows.map(function (r) { return '<div class="ws-tier-row"><span>' + (r.to ? r.from + 'Ã¢â‚¬â€œ' + r.to : r.from + '+') + ' vipande</span><b>TSh ' + Number(r.price).toLocaleString() + '</b><small>' + (r.retail ? 'rejareja' : 'jumla') + '</small></div>'; }).join('');
 };

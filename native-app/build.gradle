@@ -62,11 +62,12 @@ android {
         ?: System.getenv('SKH_VERSION_NAME') ?: '1.0.0').toString()
     def releaseVersionCodeRaw = (project.findProperty('SKH_VERSION_CODE')
         ?: System.getenv('SKH_VERSION_CODE') ?: '1').toString()
+    // Groovy slashy regex: backslash moja kwa kila escape.
     if (!releaseVersionName.matches(/\d+\.\d+\.\d+.*/)) {
-        throw new GradleException("SKH_VERSION_NAME must look like X.Y.Z")
+        throw new GradleException("SKH_VERSION_NAME must look like X.Y.Z (got '${releaseVersionName}')")
     }
     if (!releaseVersionCodeRaw.matches(/\d+/) || releaseVersionCodeRaw.toInteger() < 1) {
-        throw new GradleException("SKH_VERSION_CODE must be a positive integer")
+        throw new GradleException("SKH_VERSION_CODE must be a positive integer (got '${releaseVersionCodeRaw}')")
     }
 
     defaultConfig {
@@ -221,6 +222,15 @@ dependencies {
 
     // Firebase Functions
     implementation 'com.google.firebase:firebase-functions-ktx:20.4.0'
+
+    // [GOOGLE SIGN-IN 2026-12-25] Credential Manager ni API inayopendekezwa
+    // sasa na Google kwa kuingia kwa Google; `GoogleSignInClient` imepitwa na
+    // wakati. Inatoa `idToken` anayetumika na `GoogleAuthProvider.getCredential`.
+    // MAELEZO: utegemezi huu HAJAJARIBIWA katika mazingira haya (hakuna Android
+    // SDK / Gradle / google-services.json) Ã¢â‚¬â€ angalia docs/REPAIR-DELIVERY-REPORT.
+    implementation 'androidx.credentials:credentials:1.2.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.2.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
 
     // Coil for image loading
     implementation 'io.coil-kt:coil-compose:2.7.0'
