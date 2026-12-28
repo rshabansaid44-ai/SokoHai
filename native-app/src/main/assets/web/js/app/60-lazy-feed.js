@@ -45,7 +45,7 @@ import { skh } from './00-bootstrap.js';
     }
 
     /* ---------------------------------------------------------------- */
-    function markLoading(on) {
+    function markLoading(on, forcePill) {
         var s = sentinel();
         if (s) s.classList.toggle('is-loading', !!on);
         /* [LOADING VISIBLE 2026-12-28] Pill iliyopigiliwa kwenye viewport:
@@ -56,7 +56,10 @@ import { skh } from './00-bootstrap.js';
         var pill = document.getElementById('skhFeedLoadingPill');
         if (on) {
             var tabLoading = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.loading);
-            if (!tabLoading) { if (pill) pill.style.display = 'none'; return; }
+            /* forcePill: trigger ya tab tayari imeamua kupakia ukurasa mpya —
+               pill inaonekana MARA MOJA (mtumiaji aone loading hata fetch
+               ikimalizika haraka, kabla ya ukaguzi wa kwanza wa 420ms). */
+            if (!tabLoading && !forcePill) { if (pill) pill.style.display = 'none'; return; }
             if (!pill) {
                 pill = document.createElement('div');
                 pill.id = 'skhFeedLoadingPill';
@@ -94,7 +97,10 @@ import { skh } from './00-bootstrap.js';
         if (window.skh && (skh._lazyStall || 0) >= 3) { finish(); return; }
 
         busy = true;
-        markLoading(true);
+        /* Tab (Bidhaa/Huduma/Usafiri) inapakia ukurasa halisi wa posts 20:
+           pill inaonekana mara moja. Home hupakia kutoka cache papo hapo,
+           hivyo pill haionekani (sentinel ya grid inatosha). */
+        markLoading(true, !!(skh._tabFeed && skh._tabFeed.active));
 
         try {
             if (typeof window.skhFeedShowMore === 'function') window.skhFeedShowMore();
