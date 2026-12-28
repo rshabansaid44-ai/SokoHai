@@ -30,6 +30,23 @@
  *     from an explicit null; rollback = set-field old value, or delete the
  *     field where it was absent. `--rollback <planReport>` executes that
  *     inverse plan under the same report-before-write discipline.
+ *   - EMULATOR GUARD [REVIEW 2026-12-28 #2]: FIRESTORE_EMULATOR_HOST is
+ *     parsed strictly. Only loopback hosts (localhost, 127.0.0.0/8, ::1)
+ *     with a valid port count as emulator. A remote/untrusted host is
+ *     treated as PRODUCTION (all prod interlocks apply); a MALFORMED value
+ *     fails closed (exit 2) before any Firebase client — never guessed.
+ *   - ATOMIC REPORT PERSISTENCE [REVIEW #2]: reports are written to a temp
+ *     file in the same directory, fsynced, re-read and validated, the
+ *     previous report is backed up to <report>.bak, then an atomic rename
+ *     replaces it. Any failure leaves the previous report intact.
+ *     Limitation: rename atomicity holds on POSIX same-filesystem; on
+ *     Windows a rename failure triggers backup-restore instead of a
+ *     partial write. Directory-entry durability after OS crash is not
+ *     guaranteed (no dir fsync) — file CONTENTS are fsynced pre-rename.
+ *   - ROLLBACK PROJECT IDENTITY [REVIEW #2]: --rollback verifies the
+ *     report's `project` equals the target (--project/GCLOUD_PROJECT)
+ *     BEFORE any Firebase client starts. Missing/mismatched project =
+ *     BLOCKED. There is deliberately NO override flag (default deny).
  *
  * Value source priority for a document that needs backfill:
  *   1. valid `updatedAt` on the document (same instant semantics the feed
@@ -219,22 +236,165 @@ export function validateReport(report) {
   return { ok: errors.length === 0, errors };
 }
 
+/* ------------------------------------------- emulator host guard (#2)
+ * FIRESTORE_EMULATOR_HOST must be parsed, never boolean-checked: any
+ * non-empty string used to count as "emulator", which would let a remote
+ * host silently take the no-interlocks path. Fail closed on malformed.
+ */
+
+/** Strictly parse FIRESTORE_EMULATOR_HOST ("host:port" or "[ipv6]:port"). */
+export function parseEmulatorHost(raw) {
+  const bad = (reason) => ({ present: true, valid: false, loopback: false, host: null, port: null, reason });
+  if (raw == null || raw === '') return { present: false, valid: true, loopback: false, host: null, port: null, reason: 'not-set' };
+  if (typeof raw !== 'string') return bad('not-a-string');
+  if (raw !== raw.trim() || /\s/.test(raw)) return bad('whitespace');
+  let host, portStr;
+  if (raw.startsWith('[')) {
+    const m = raw.match(/^\[([^\]]+)\]:(.+)$/);
+    if (!m) return bad('malformed-bracketed-host');
+    host = m[1]; portStr = m[2];
+  } else {
+    const idx = raw.lastIndexOf(':');
+    if (idx < 0) return bad('missing-port');
+    if (raw.indexOf(':') !== idx) return bad('unbracketed-ipv6');
+    host = raw.slice(0, idx); portStr = raw.slice(idx + 1);
+    if (!host) return bad('missing-host');
+  }
+  if (!/^\d+$/.test(portStr)) return bad('bad-port');
+  const port = Number(portStr);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return bad('bad-port');
+  const h = host.toLowerCase();
+  let loopback = false;
+  if (h === 'localhost' || h === '::1') loopback = true;
+  else {
+    const m = h.match(/^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (m && m.slice(1).every(o => Number(o) <= 255)) loopback = true;
+  }
+  return { present: true, valid: true, loopback, host, port, reason: loopback ? 'loopback' : 'remote' };
+}
+
+/** Classify the emulator env var. Untrusted remote => production path. */
+export function resolveEnvironment(rawEnv) {
+  const parsed = parseEmulatorHost(rawEnv);
+  if (!parsed.present) return { emu: false, mode: 'production', malformed: false, remote: false, parsed };
+  if (!parsed.valid) return { emu: false, mode: 'blocked-malformed', malformed: true, remote: false, parsed };
+  if (parsed.loopback) return { emu: true, mode: 'emulator', malformed: false, remote: false, parsed };
+  return { emu: false, mode: 'production-remote-host', malformed: false, remote: true, parsed };
+}
+
+/* ------------------------------------- rollback project identity (#2)
+ * A rollback report is a recipe for MUTATING a specific project. Running
+ * it against a different --project would restore createdAt values into
+ * the wrong database. Identity is therefore checked before any client
+ * exists; there is deliberately no override flag (default deny).
+ */
+export function checkRollbackProjectIdentity(report, targetProject) {
+  const rp = report && typeof report === 'object' && typeof report.project === 'string' ? report.project.trim() : '';
+  const tp = typeof targetProject === 'string' ? targetProject.trim() : '';
+  const base = { reportProject: rp || null, targetProject: tp || null };
+  if (!report || typeof report !== 'object') return Object.assign({ ok: false, reason: 'report-not-object' }, base);
+  if (!rp) return Object.assign({ ok: false, reason: 'missing-project' }, base);
+  if (!tp) return Object.assign({ ok: false, reason: 'missing-target-project' }, base);
+  if (rp !== tp) return Object.assign({ ok: false, reason: 'project-mismatch' }, base);
+  return Object.assign({ ok: true, reason: 'match' }, base);
+}
+
+/** Write + fsync a file (real fs path); falls back to plain write for fakes. */
+function writeAndSync(impl, p, data) {
+  if (typeof impl.openSync === 'function' && typeof impl.writeSync === 'function' && typeof impl.fsyncSync === 'function' && typeof impl.closeSync === 'function') {
+    const fd = impl.openSync(p, 'w');
+    try { impl.writeSync(fd, data); impl.fsyncSync(fd); } finally { impl.closeSync(fd); }
+  } else {
+    impl.writeFileSync(p, data);
+  }
+}
+
 /**
- * Write the report and VERIFY it (re-read + parse + validate) before any
- * write is allowed to happen. `io` is injectable for tests. Throws
- * REPORT-WRITE-FAILED / REPORT-VERIFY-FAILED — callers must not write on throw.
+ * Atomically persist the report and VERIFY it before any write is allowed
+ * to happen: temp-file write + fsync in the same directory, re-read/parse/
+ * validate of the temp, verified backup of the previous report to
+ * <path>.bak, atomic rename into place, final re-read + SHA-256 of the
+ * on-disk bytes. Any failure leaves the previous report intact (or
+ * restored from backup). `io` is injectable for tests (defaults to fs).
+ * Throws REPORT-WRITE-FAILED / REPORT-VERIFY-FAILED — callers must not
+ * write on throw.
  */
 export function writeReportVerified(reportPath, report, io) {
   const impl = io || fs;
   const body = JSON.stringify(report, null, 2);
-  try { impl.writeFileSync(reportPath, body); }
-  catch (e) { const err = new Error('REPORT-WRITE-FAILED: could not write ' + reportPath + ' — ' + (e && e.message)); err.code = 'REPORT-WRITE-FAILED'; throw err; }
-  let parsed;
-  try { parsed = JSON.parse(impl.readFileSync(reportPath, 'utf8')); }
-  catch (e) { const err = new Error('REPORT-VERIFY-FAILED: report at ' + reportPath + ' is not readable JSON — ' + (e && e.message)); err.code = 'REPORT-VERIFY-FAILED'; throw err; }
-  const v = validateReport(parsed);
-  if (!v.ok) { const err = new Error('REPORT-VERIFY-FAILED: ' + v.errors.join('; ')); err.code = 'REPORT-VERIFY-FAILED'; throw err; }
-  return { sha256: createHash('sha256').update(body, 'utf8').digest('hex'), bytes: Buffer.byteLength(body, 'utf8'), path: path.resolve(reportPath) };
+  const absPath = path.resolve(reportPath);
+  const dir = path.dirname(absPath);
+  const base = path.basename(absPath);
+  const stamp = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  const tmpNew = path.join(dir, `.${base}.tmp-${stamp}`);
+  const tmpBak = path.join(dir, `.${base}.bak-${stamp}`);
+  const bakPath = absPath + '.bak';
+  const fail = (code, msg) => { const e = new Error(code + ': ' + msg); e.code = code; return e; };
+  const cleanup = (p) => { try { if (typeof impl.unlinkSync === 'function') impl.unlinkSync(p); } catch (_) { /* best effort */ } };
+  const exists = (p) => { try { return typeof impl.existsSync === 'function' ? !!impl.existsSync(p) : false; } catch (_) { return false; } };
+  const verifyFile = (p) => {
+    let parsed;
+    try { parsed = JSON.parse(impl.readFileSync(p, 'utf8')); }
+    catch (e) { throw fail('REPORT-VERIFY-FAILED', p + ' is not readable JSON — ' + (e && e.message)); }
+    const v = validateReport(parsed);
+    if (!v.ok) throw fail('REPORT-VERIFY-FAILED', v.errors.join('; '));
+    return parsed;
+  };
+
+  /* 1) Write the new report to a temp file in the SAME directory and sync
+        it to disk. The destination is untouched at this point. */
+  try { writeAndSync(impl, tmpNew, body); }
+  catch (e) { cleanup(tmpNew); throw fail('REPORT-WRITE-FAILED', 'could not write temp report ' + tmpNew + ' — ' + (e && e.message)); }
+
+  /* 2) Verify the temp file (re-read + parse + validate) before it can
+        replace anything. Failure => previous report intact. */
+  try { verifyFile(tmpNew); }
+  catch (e) { cleanup(tmpNew); throw e; }
+
+  /* 3) Back up the current destination (verified copy) to <path>.bak so a
+        later failure can restore it. If backup is impossible, abort with
+        the original report untouched — never overwrite the only copy. */
+  const hadDest = exists(absPath);
+  if (hadDest) {
+    try {
+      const cur = impl.readFileSync(absPath, 'utf8');
+      writeAndSync(impl, tmpBak, cur);
+      JSON.parse(impl.readFileSync(tmpBak, 'utf8'));
+    } catch (e) {
+      cleanup(tmpBak); cleanup(tmpNew);
+      throw fail('REPORT-WRITE-FAILED', 'existing report could not be backed up safely (' + (e && e.message) + ') — original report preserved untouched');
+    }
+    try { impl.renameSync(tmpBak, bakPath); }
+    catch (e) {
+      cleanup(tmpBak); cleanup(tmpNew);
+      throw fail('REPORT-WRITE-FAILED', 'backup rename failed (' + (e && e.message) + ') — original report preserved untouched');
+    }
+  }
+
+  /* 4) Atomic replace (same-directory rename). On failure, restore the
+        backup if the destination is missing/damaged; either way the
+        previous report is not silently lost. */
+  try { impl.renameSync(tmpNew, absPath); }
+  catch (e) {
+    let restored = false;
+    try {
+      let destOk = false;
+      try { JSON.parse(impl.readFileSync(absPath, 'utf8')); destOk = true; } catch (_) { /* damaged/missing */ }
+      if (!destOk && exists(bakPath)) { impl.renameSync(bakPath, absPath); restored = true; }
+    } catch (_) { /* restore attempt failed; surface original error */ }
+    cleanup(tmpNew);
+    throw fail('REPORT-WRITE-FAILED', 'atomic rename failed (' + (e && e.message) + ')' + (restored ? ' — previous report restored from backup' : ' — previous report left in place') + ' at ' + reportPath);
+  }
+
+  /* 5) Final verification of what is actually on disk + integrity hash. */
+  const diskBody = impl.readFileSync(absPath, 'utf8');
+  verifyFile(absPath);
+  return {
+    sha256: createHash('sha256').update(diskBody, 'utf8').digest('hex'),
+    bytes: Buffer.byteLength(diskBody, 'utf8'),
+    path: absPath,
+    backupPath: hadDest ? bakPath : null
+  };
 }
 
 /**
@@ -307,7 +467,11 @@ export async function executeWithReport(reportPath, report, applyFn, io) {
 async function main() {
   const argv = process.argv.slice(2);
   const val = f => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : null; };
-  const EMU = !!process.env.FIRESTORE_EMULATOR_HOST;
+  /* [REVIEW #2] Strict emulator classification — never a boolean check. */
+  const emuInfo = resolveEnvironment(process.env.FIRESTORE_EMULATOR_HOST);
+  const EMU = emuInfo.emu;
+  const explicitProject = val('--project') || process.env.GCLOUD_PROJECT || null;
+  const projectId = explicitProject || (EMU ? 'demo-sokohai' : null);
   const APPLY = argv.includes('--apply');
   const collections = (val('--collections') || DEFAULT_COLLECTIONS.join(',')).split(',').map(s => s.trim()).filter(Boolean);
   const reportPath = val('--report');
@@ -320,6 +484,12 @@ async function main() {
      --apply without --report never reaches planning, let alone writes. */
   if (APPLY && !reportPath) { console.error('BLOCKED: --apply requires --report <path> — the plan/rollback report is written and verified BEFORE any write.'); process.exit(2); }
 
+  /* Fail closed on a MALFORMED emulator host value: ambiguous environment
+     must never be guessed. A well-formed REMOTE host is not blocked here —
+     it simply loses emulator privileges and takes the production path. */
+  if (emuInfo.malformed) { console.error('BLOCKED: FIRESTORE_EMULATOR_HOST="' + String(process.env.FIRESTORE_EMULATOR_HOST) + '" is malformed (' + emuInfo.parsed.reason + ') — refusing to guess the target environment (fail-closed). Use host:port with a loopback host for the emulator.'); process.exit(2); }
+  if (emuInfo.remote) { console.error('WARNING: FIRESTORE_EMULATOR_HOST="' + String(process.env.FIRESTORE_EMULATOR_HOST) + '" is not a loopback host — treating the target as PRODUCTION (all production interlocks apply).'); }
+
   let rollbackSource = null;
   if (ROLLBACK) {
     let raw;
@@ -329,6 +499,10 @@ async function main() {
     catch (e) { console.error('BLOCKED: --rollback report is not valid JSON — ' + (e && e.message)); process.exit(2); }
     const v = validateReport(rollbackSource);
     if (!v.ok) { console.error('BLOCKED: --rollback report failed validation: ' + v.errors.join('; ')); process.exit(2); }
+    /* [REVIEW #2] Project identity: the report's project must equal the
+       target project BEFORE any Firebase client exists. No override flag. */
+    const idc = checkRollbackProjectIdentity(rollbackSource, projectId);
+    if (!idc.ok) { console.error('BLOCKED: rollback project identity check failed (' + idc.reason + '): report.project=' + JSON.stringify(idc.reportProject) + ' target=' + JSON.stringify(idc.targetProject) + ' — refusing cross-project rollback (there is deliberately no override).'); process.exit(2); }
   }
 
   if (!EMU) {
@@ -336,6 +510,13 @@ async function main() {
     if (!val('--project')) { console.error('BLOCKED: --project <id> is required for a production run.'); process.exit(2); }
     if (APPLY && !argv.includes('--allow-production-write')) { console.error('BLOCKED: --apply on production also requires --allow-production-write (owner approval + backup first).'); process.exit(2); }
   }
+
+  /* Emulator runs must target a demo-* project (Firebase emulator
+     convention). A non-demo project id in emulator mode means the
+     environment and the command line disagree — fail closed, never
+     silently switch projects. */
+  if (EMU && projectId && !/^demo-/.test(projectId)) { console.error('BLOCKED: emulator mode requires a demo-* project id (got "' + projectId + '") — project/environment mismatch; refusing to guess.'); process.exit(2); }
+  if (!projectId) { console.error('BLOCKED: no project id resolved (--project <id>, GCLOUD_PROJECT, or emulator demo-\* default).'); process.exit(2); }
 
   const require = createRequire(import.meta.url);
   let admin;
@@ -360,17 +541,20 @@ async function main() {
     if (F.Firestore.prototype.bulkWriter) F.Firestore.prototype.bulkWriter = deny('bulkWriter');
   }
 
-  admin.initializeApp({ projectId: val('--project') || process.env.GCLOUD_PROJECT || 'demo-sokohai' });
+  admin.initializeApp({ projectId });
   const db = admin.firestore();
   const nowMs = Date.now();
   const report = {
     generatedAt: new Date(nowMs).toISOString(),
     mode: ROLLBACK ? (APPLY ? 'rollback-apply' : 'rollback-dry-run') : (APPLY ? 'apply' : 'dry-run'),
-    project: val('--project') || process.env.GCLOUD_PROJECT || 'demo-sokohai',
+    project: projectId,
     emulator: EMU,
     collections: {}
   };
-  if (ROLLBACK) report.rollbackSource = path.resolve(rollbackPath);
+  if (ROLLBACK) {
+    report.rollbackSource = path.resolve(rollbackPath);
+    report.projectIdentityCheck = { result: 'match', project: projectId, reportProject: rollbackSource.project };
+  }
 
   /* ---- Phase 1: plan everything BEFORE any write ---------------------- */
   if (ROLLBACK) {
