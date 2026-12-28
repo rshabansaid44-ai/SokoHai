@@ -22,13 +22,15 @@ import { skh } from './00-bootstrap.js';
 (function () {
     'use strict';
 
-    /* [LAZY BUFFER 2026-12-28] Margin kubwa kuliko viewport: ukurasa mpya
-       (posts 20) hupakiwa wakati bado kuna ~20 posts zilizosalia mbele ya
-       mtumiaji (buffer), si wakati mtumiaji amefika mwisho kabisa wa grid.
-       Hivyo grid haipungui chini ya buffer kabla ya ukurasa unaofuata
-       kufika. Pia observer hufyatuka mara moja ukurasa mpya ukichora
-       (MutationObserver -> arm), hivyo buffer hujazwa tena kiotomatiki. */
-    var ROOT_MARGIN = '1800px 0px';
+    /* [LAZY 20 KWANZA 2026-12-28] OMBI LA MMILIKI: posts 20 za juu kwanza
+       (Bidhaa/Huduma/Usafiri), kisha lazy-load inaendelea kila wakati
+       mtumiaji anapovuta chini — ukurasa mpya wa posts 20 hupakiwa
+       mtumiaji akiwa bado na ~900px ya maudhui mbele; ukurasa ukifika,
+       observer hufyatuka upya (MutationObserver) na mzunguko unaendelea
+       hadi posts zote zipatikane. Wakati ukurasa unapakuliwa, loading
+       state ya splash (spinner kubwa + 'Inapakia bidhaa zaidi…') huonekana
+       mwisho wa gridi + pill ya viewport — si nafasi tupu. */
+    var ROOT_MARGIN = '900px 0px';
     var busy = false;
     var obs = null;
     var mo = null;

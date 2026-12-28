@@ -166,7 +166,7 @@ const CENSUS_CATEGORY_VALUES = [
 
 {
   const lz = read('js/app/60-lazy-feed.js');
-  ok('lazy: buffer ya mbele ni ~post 20 (margin 1800px)', lz.indexOf("var ROOT_MARGIN = '1800px 0px';") !== -1);
+  ok('lazy: posts 20 za juu kwanza, lazy inaendelea mtumiaji anapovuta (margin 900px)', lz.indexOf("var ROOT_MARGIN = '900px 0px';") !== -1);
   ok('lazy: spinner hubaki hadi fetch ya ukurasa iishe', lz.indexOf('const checkLoading = function (attempts)') !== -1
     && lz.indexOf('markLoading(true);') !== -1 && lz.indexOf('stillLoading') !== -1);
   ok('lazy: ukaguzi hurudiwa wakati wa kupakia (mpaka ~15s)', lz.indexOf('checkLoading(attempts + 1)') !== -1 && lz.indexOf('attempts < 50') !== -1);
@@ -176,6 +176,11 @@ const CENSUS_CATEGORY_VALUES = [
   ok('lazy: pill ya "Inapakia" inayoonekana viewport nzima wakati fetch inaendelea',
     lz.indexOf("getElementById('skhFeedLoadingPill')") !== -1 && lz.indexOf('Inapakia bidhaa zaidi') !== -1
     && lz.indexOf('tabLoading') !== -1);
+  const lzc = read('css/56-lazy-feed.css');
+  ok('lazy: loading state ya splash inaonekana mwisho wa grid (spinner 44px + halo, si nafasi tupu)',
+    lzc.indexOf('.skh-lazy.is-loading') !== -1 && lzc.indexOf('width: 44px') !== -1 && lzc.indexOf('skhLazyHalo') !== -1 && lzc.indexOf('min-height: 118px') !== -1);
+  ok('lazy: spinner ya pill ya viewport pia inazunguka',
+    lzc.indexOf('#skhFeedLoadingPill .skh-lazy-spin') !== -1);
   ok('lazy: pill inaonekana MARA MOJA kwenye trigger ya tab (forcePill)',
     lz.indexOf('markLoading(true, !!(skh._tabFeed && skh._tabFeed.active))') !== -1
     && lz.indexOf('if (!tabLoading && !forcePill)') !== -1);
