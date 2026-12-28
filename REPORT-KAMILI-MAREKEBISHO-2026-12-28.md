@@ -193,3 +193,20 @@ d5cb693 Fix disappearing products/posts: exhaustive pagination, realtime rebuild
 - `test_chat_home_identity_contract`: 29p/1f — ile ile ya awali ya pre-existing, hakuna regression. Alignment 59/59. Android assets synced + verifier 12/12.
 
 Komiti: fix(chat) + Android sync + addendum hii. Bundle/patch/kifurushi cha push vimezalishwa upya kwenye HEAD hii (tazama MAAGIZO-YA-GITHUB-PUSH.md kwa hash + SHA-256 mpya).
+
+---
+
+## 9) Addendum — UI ijaze skrini yote, isikatwe (full-bleed dvh) (2026-12-28)
+
+**Ombi la mmiliki:** ukurasa wa UI uchukue nafasi yake yote na usikatwe kama inavyoonekana.
+
+**Uchunguzi (probe `fullbleed_probe.mjs`, 420×900 na 420×640):** home bottom-nav iko hasa mwisho wa viewport (delta 0); chat modal na inbox shell zinajaza urefu kamili (fills=true pande zote). Hata hivyo, nyuso kadhaa zilikuwa na `100vh` **peke yake** — kwenye simu, `100vh` ni ndefu kuliko sehemu inayoonekana (inaenda nyuma ya upau wa browser), hivyo sehemu ya chini ya ukurasa/overlay hukatwa hadi upau ujifiche. Pia screenshot ya hali ya keyboard inaonyesha eneo la layout lililo chini ya visual viewport — mtumiaji anaona tu visual viewport, ambapo chat inajaza ukingo-kwa-ukingo (screenshot iliyokatwa kwenye visual viewport: `shot11_chat_visualviewport.png`). Background ya #chatModal ilikuwa translucent (rgba .46) — ukingo wowote wa mpito ulionyesha ukurasa wa nyuma kama "ukataji".
+
+**Marekebisho:**
+- **Pacha wa `100dvh` kwa kila `100vh` ya pekee (15):** `01-core.css` (control-tower ×2 min-height, ct-sidebar ×2, #sokopayForm height+max-height, app-layout-wrapper), `12-mobile-responsive.css` (body min-height), `52-business-os-shell.css` (bos-shell + 2 nyingine), `65-live-design.css` (inline calc), `admin-portal.css` (.ap-login), `critical.css` (.app-layout-wrapper). Kanuni: `height:100vh` inabaki kama fallback, ikifuatiwa na `height:100dvh` — browser za kisasa zinatumia dvh (urefu unaoonekana kweli), za zamani zinabaki kwenye vh.
+- `.overlay-menu` (01-core): `height:100%` + `height:100dvh` — overlay yote (modals) inajaza sehemu inayoonekana, haiendi nyuma ya chrome.
+- `#chatModal` (91): `background:#ffffff !important` — ukingo wowote ni rangi ya chat; hakuna ukurasa wa nyuma unaoonekana kama ukataji.
+
+**Uthibitisho:** fullbleed probe baada ya mabadiliko — HOME navDelta=0 (900 & 640), CHAT fills=true + bg `rgb(255,255,255)`, INBOX fills=true; keyboard probe bado composerVisible=true (scale=1: modalH=520/top=140); screenshot ya visual viewport (`shot11_...`) inaonyesha chat ikijaza skrini ukingo-kwa-ukingo. Suites: composer spec 119/119, alignment 59/59, Android 12/12. 0 console errors.
+
+Komiti: fix(ui) + Android sync + addendum hii. Bundle/patch/kifurushi cha push vimezalishwa upya (tazama MAAGIZO kwa hash mpya).
