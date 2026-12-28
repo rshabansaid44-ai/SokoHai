@@ -4814,7 +4814,11 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
            server. Sasa: ujumbe ni wa kufungua kwa mkono, na una muda (15s) baada
            ya hapo hufuta sentinel yenyewe badala ya kuacha mvirinyo wa milele. */
         const __left = __total - __visible.length;
-        html += `<div class="skh-lazy" data-skh-lazy="1" data-left="${__left}" style="grid-column:1/-1;">`
+        /* [LOADING VISIBLE 2026-12-28] Ukurasa unaofuata ukiwa unapakuliwa
+           sasa, sentinel inachorwa na is-loading (spinner + "Inapakia...")
+           inayoonekana mwisho wa grid, si sentinel tulivu iliyofichwa. */
+        const __tabLoadingNow = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.loading);
+        html += `<div class="skh-lazy${__tabLoadingNow ? ' is-loading' : ''}" data-skh-lazy="1" data-left="${__left}" style="grid-column:1/-1;">`
             + `<span class="skh-lazy-spin" aria-hidden="true"></span>`
             + `<small>Inapakia bidhaa zaidiâ€¦</small></div>`;
     }

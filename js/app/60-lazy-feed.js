@@ -22,7 +22,13 @@ import { skh } from './00-bootstrap.js';
 (function () {
     'use strict';
 
-    var ROOT_MARGIN = '900px 0px';
+    /* [LAZY BUFFER 2026-12-28] Margin kubwa kuliko viewport: ukurasa mpya
+       (posts 20) hupakiwa wakati bado kuna ~20 posts zilizosalia mbele ya
+       mtumiaji (buffer), si wakati mtumiaji amefika mwisho kabisa wa grid.
+       Hivyo grid haipungui chini ya buffer kabla ya ukurasa unaofuata
+       kufika. Pia observer hufyatuka mara moja ukurasa mpya ukichora
+       (MutationObserver -> arm), hivyo buffer hujazwa tena kiotomatiki. */
+    var ROOT_MARGIN = '1800px 0px';
     var busy = false;
     var obs = null;
     var mo = null;
@@ -42,6 +48,27 @@ import { skh } from './00-bootstrap.js';
     function markLoading(on) {
         var s = sentinel();
         if (s) s.classList.toggle('is-loading', !!on);
+        /* [LOADING VISIBLE 2026-12-28] Pill iliyopigiliwa kwenye viewport:
+           mtumiaji aliyescroll nyingi anaweza kuwa amezidi sentinel (iko
+           chini ya fold) wakati ukurasa unafuata unapakuliwa — spinner ya
+           sentinel haionekani. Pill hii inaonekana kila wakati fetch ya
+           ukurasa wa tab inaendelea, na hutoweka inapomalizika. */
+        var pill = document.getElementById('skhFeedLoadingPill');
+        if (on) {
+            var tabLoading = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.loading);
+            if (!tabLoading) { if (pill) pill.style.display = 'none'; return; }
+            if (!pill) {
+                pill = document.createElement('div');
+                pill.id = 'skhFeedLoadingPill';
+                pill.setAttribute('role', 'status');
+                pill.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:96px;z-index:9998;display:flex;align-items:center;gap:8px;background:rgba(6,40,32,.92);color:#fff;font-size:12px;font-weight:700;padding:9px 16px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.28);pointer-events:none;';
+                pill.innerHTML = '<span class="skh-lazy-spin" aria-hidden="true"></span><span>Inapakia bidhaa zaidi\u2026</span>';
+                (document.body || document.documentElement).appendChild(pill);
+            }
+            pill.style.display = 'flex';
+        } else if (pill) {
+            pill.style.display = 'none';
+        }
     }
 
     function finish() {
@@ -74,11 +101,23 @@ import { skh } from './00-bootstrap.js';
             else if (window.skh) { skh.currentLimit = before + 20; skh.loadMainFeed(skh.currentFeedCollection || 'all'); }
         } catch (e) { /* tafuta chini */ }
 
-        // Ukaguzi wa matokeo: kama kikomo hakikua, hakuna bidhaa zaidi.
+        /* Ukaguzi wa matokeo. [LOADING VISIBLE 2026-12-28] KABLA spinner
+           ("Inapakia...") iliondolewa baada ya 420ms bila kujali fetch
+           bado inaendelea — mtumiaji aliyescroll nyingi alifika mwisho wa
+           grid bila kuona chochote. SASA: wakati fetch ya ukurasa bado
+           inaendelea, is-loading hubaki (spinner + maandishi vinaonekana
+           mwisho wa grid) hadi ukurasa ufike; ukaguzi hurudiwa kila
+           300ms (hadi ~15s). */
         clearTimeout(safetyTimer);
-        safetyTimer = setTimeout(function () {
+        const checkLoading = function (attempts) {
+            const stillLoading = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.loading);
+            if (stillLoading && attempts < 50) {
+                markLoading(true);
+                safetyTimer = setTimeout(function () { checkLoading(attempts + 1); }, 300);
+                return;
+            }
             busy = false;
-            if (generation !== skh._feedGen) { arm(); return; }
+            if (generation !== skh._feedGen) { markLoading(false); arm(); return; }
             var after = Number(window.skh && skh.currentLimit) || 0;
             if (after <= before) {
                 // Kikomo hakijakua. [TATIZO 3] Hii ndiyo hali ya HUDUMA:
@@ -93,7 +132,8 @@ import { skh } from './00-bootstrap.js';
             skh._lazyStall = 0;
             markLoading(false);
             arm();
-        }, 420);
+        };
+        safetyTimer = setTimeout(function () { checkLoading(0); }, 420);
     }
 
     function arm() {

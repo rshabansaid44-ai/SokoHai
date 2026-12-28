@@ -162,5 +162,21 @@ const CENSUS_CATEGORY_VALUES = [
   ok('muingiliano: kubadili kategoria husafisha rails za zamani', mk.indexOf('skh.clearMarketplaceSections()') !== -1);
 }
 
+/* ============ G. LAZY LOAD: buffer 20 + "Inapakia" inayoonekana ======== */
+
+{
+  const lz = read('js/app/60-lazy-feed.js');
+  ok('lazy: buffer ya mbele ni ~post 20 (margin 1800px)', lz.indexOf("var ROOT_MARGIN = '1800px 0px';") !== -1);
+  ok('lazy: spinner hubaki hadi fetch ya ukurasa iishe', lz.indexOf('const checkLoading = function (attempts)') !== -1
+    && lz.indexOf('markLoading(true);') !== -1 && lz.indexOf('stillLoading') !== -1);
+  ok('lazy: ukaguzi hurudiwa wakati wa kupakia (mpaka ~15s)', lz.indexOf('checkLoading(attempts + 1)') !== -1 && lz.indexOf('attempts < 50') !== -1);
+  const bs3 = read('js/app/00-bootstrap.js');
+  ok('lazy: sentinel huchorwa na is-loading wakati ukurasa unapakuliwa',
+    bs3.indexOf("__tabLoadingNow ? ' is-loading' : ''") !== -1 && bs3.indexOf('state.loading = true') !== -1);
+  ok('lazy: pill ya "Inapakia" inayoonekana viewport nzima wakati fetch inaendelea',
+    lz.indexOf("getElementById('skhFeedLoadingPill')") !== -1 && lz.indexOf('Inapakia bidhaa zaidi') !== -1
+    && lz.indexOf('tabLoading') !== -1);
+}
+
 console.log('\nTAB/SECTION ALIGNMENT: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
