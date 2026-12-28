@@ -176,6 +176,9 @@ const CENSUS_CATEGORY_VALUES = [
   ok('lazy: pill ya "Inapakia" inayoonekana viewport nzima wakati fetch inaendelea',
     lz.indexOf("getElementById('skhFeedLoadingPill')") !== -1 && lz.indexOf('Inapakia bidhaa zaidi') !== -1
     && lz.indexOf('tabLoading') !== -1);
+  ok('lazy: pill inaonekana MARA MOJA kwenye trigger ya tab (forcePill)',
+    lz.indexOf('markLoading(true, !!(skh._tabFeed && skh._tabFeed.active))') !== -1
+    && lz.indexOf('if (!tabLoading && !forcePill)') !== -1);
 }
 
 console.log('\nTAB/SECTION ALIGNMENT: ' + pass + ' passed, ' + fail + ' failed');
