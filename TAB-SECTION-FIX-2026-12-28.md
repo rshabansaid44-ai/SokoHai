@@ -169,3 +169,13 @@ legacy 94/94, filter 67/67, listing-visibility 105/105, home-ads 45/45,
 stock-truth 79/79; Android verifier 12/12. Deployment note unchanged: fixes
 are committed + bundled locally; production updates only after owner
 pull → push → `firebase deploy --only hosting`.
+
+## Addendum 3 — Owner: "loading state bado siion" (2026-12-28, follow-up)
+
+**Sababu mbili zilizopatikana na kurekebishwa:**
+1. **Local server haikuwa na cache headers** — `serve-dist.mjs` ilihudumia faili bila `Cache-Control`, hivyo browser ya mmiliki ingeweza kubakiza JS ya zamani (bila pill?) milele. Sasa server inatuma `Cache-Control: no-store, no-cache, must-revalidate` + `Pragma: no-cache` + `Expires: 0` kwa kila faili (imehakikishwa kwa curl: 200 + headers). Server ya kupima iliyokuwa ikitumika (PID ya zamani) ilisimamishwa na kuanzishwa upya — sasa inahudumia build ya sasa (`forcePill` ipo kwenye faili inayohudumiwa).
+2. **Pill ilichelewa** — awali pill ilionekana tu baada ya check ya kwanza (420ms) — fetch ikimalizika haraka kuliko hapo, pill haikuonekana kabisa. Sasa kwenye trigger ya lazy-load ya tab, `markLoading(true, forcePill)` inaonyesha pill **mara moja** starti ya scroll-trigger, na inaficha pale fetch inapomalizika. Home haijabakiwi (pill ni ya tab feeds pekee).
+
+**Uthibitisho (local dist :8080, browser mpya bila cache):** `tab_pill_immediate.mjs` — pill ilionekana `display:flex` wakati `tabLoading=true` (docs 40), screenshot `shot7_pill_immediate.png` inaonyesha "Inapakia bidhaa zaidi..." + spinner juu ya grid; baada ya settle pill imeficha (`display:none`), docs 60. Suites: alignment 57/57 (+1 mpya ya forcePill wiring), forensic 65/65, legacy-visibility 94/94, filter 67/67, listing 105/105, home-ads 45/45, Android 12/12 (assets synced).
+
+**Komiti:** `27befd0` (fix + test), `d3c91f4` (Android sync). Bado haijatumwa GitHub/deploy — mmiliki: `git pull <bundle> main` → push → `firebase deploy --only hosting`. Kwenye Netlify/production, badilisha mara moja (hard refresh) mara moja baada ya deploy.
