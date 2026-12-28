@@ -237,6 +237,7 @@
     position: fixed;
     top: 0; left: 0;
     width: 100%; height: 100%;
+    height: 100dvh; /* [FULLBLEED] overlay ijaze sehemu inayoonekana, si iliyojificha nyuma ya chrome ya browser */
     background: rgba(0, 34, 68, 0.95);
     z-index: 100000;
     display: none; /* Inajificha mpaka iitwe */
@@ -1831,6 +1832,7 @@ mask-composite: exclude;
 .control-tower-wrapper {
     display: flex;
     min-height: 100vh;
+    min-height: 100dvh;
     height: auto !important; /* Huruhusu urefu kuongezeka kwa kuteleza */
     background: #f1f5f9;
     font-family: var(--font-ui, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); /* [UI 2026-11-21] one typeface: Inter (was Segoe UI -> Tahoma/Verdana on Android) */
@@ -2101,6 +2103,7 @@ mask-composite: exclude;
 .control-tower-wrapper {
     display: flex;
     min-height: 100vh;
+    min-height: 100dvh;
     height: auto !important; /* Inalazimisha kurasa ku-scroll vizuri chini bila kukatika */
     background: #f1f5f9;
     font-family: var(--font-ui, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif); /* [UI 2026-11-21] one typeface: Inter (was Segoe UI -> Tahoma/Verdana on Android) */
@@ -2137,6 +2140,7 @@ mask-composite: exclude;
         top: 0;
         left: -260px;
         height: 100vh;
+        height: 100dvh;
         z-index: 999999;
         transition: 0.3s ease-in-out;
         box-shadow: 5px 0 15px rgba(0,0,0,0.1);
@@ -2175,6 +2179,7 @@ html, body {
         top: 0;
         left: -260px;
         height: 100vh;
+        height: 100dvh;
         z-index: 999999 !important;
         transition: 0.3s ease-in-out;
         box-shadow: 5px 0 15px rgba(0,0,0,0.15);
@@ -2241,8 +2246,10 @@ html, body {
     border-radius: 0px !important;
     width: 100vw !important;
     height: 100vh !important;
+    height: 100dvh !important;
     max-width: 100% !important;
     max-height: 100vh !important;
+    max-height: 100dvh !important;
     top: 0 !important;
     left: 0 !important;
     transform: none !important;
@@ -2793,6 +2800,7 @@ html, body {
     display: flex;
     width: 100%;
     min-height: 100vh;
+    min-height: 100dvh;
 }
 
 /* Eneo la Maudhui ya Kati (Fluid Content) */

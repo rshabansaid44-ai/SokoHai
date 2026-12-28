@@ -98,7 +98,7 @@ a:hover { text-decoration: underline; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 /* Layout */
-.app-layout-wrapper { display: flex; flex-direction: column; min-height: 100vh; }
+.app-layout-wrapper { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
 .app-content-main { flex: 1; display: flex; flex-direction: column; }
 .sticky-top-section { position: sticky; top: 0; z-index: 1000; background: var(--white); border-bottom: 1px solid var(--gray-200); }
 .bottom-area-wrapper { position: fixed; bottom: 0; left: 0; right: 0; z-index: 1000; background: var(--white); border-top: 1px solid var(--gray-200); padding: env(safe-area-inset-bottom) 0 0; }

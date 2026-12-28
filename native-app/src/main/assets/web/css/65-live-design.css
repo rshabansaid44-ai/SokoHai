@@ -8,7 +8,7 @@
 /* ---------------- HUB (ref 10) ---------------- */
 .lvx-overlay.lvh-ov { align-items: stretch; background: rgba(12, 35, 29, .42); }
 .lvh { background: linear-gradient(180deg, #EAF7F1 0%, #F4FBF8 220px, #F7FBF9 100%); width: 100%; max-width: 1360px; margin: 0 auto; height: 100%; overflow: auto; color: var(--lv-ink); }
-@media (min-width: 1100px) { .lvx-overlay.lvh-ov { padding: 24px; } .lvh { border-radius: 24px; height: auto; max-height: calc(100vh - 48px); } }
+@media (min-width: 1100px) { .lvx-overlay.lvh-ov { padding: 24px; } .lvh { border-radius: 24px; height: auto; max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); } }
 .lvh-head { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 12px; padding: 16px 18px 10px; background: rgba(234, 247, 241, .96); backdrop-filter: blur(6px); }
 .lvh-back { width: 40px; height: 40px; border-radius: 12px; border: 1px solid var(--lv-line); background: #fff; display: grid; place-items: center; cursor: pointer; color: var(--lv-ink); flex: 0 0 40px; }
 .lvh-title { flex: 1; min-width: 0; }

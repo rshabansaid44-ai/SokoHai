@@ -27,6 +27,7 @@
     display: flex;
     align-items: stretch;
     min-height: 100vh;
+    min-height: 100dvh;
     background: var(--bos-page);
     text-align: left;
 }
@@ -112,6 +113,7 @@
         top: 0;
         align-self: flex-start;
         height: 100vh;
+        height: 100dvh;
     }
 }
 
@@ -1427,6 +1429,7 @@
         left: -290px;
         width: 280px;
         height: 100vh;
+        height: 100dvh;
         z-index: 999999 !important;
         box-shadow: var(--bos-shadow-lg);
         transition: left .25s ease-in-out;
@@ -1435,6 +1438,7 @@
            kusiwe na scrollbar mbili zinazoshindana kwenye simu. */
         overflow: hidden;
         max-height: 100vh;
+        max-height: 100dvh;
     }
     .bos-nav.ct-sidebar.active {
         left: 0 !important;

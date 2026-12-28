@@ -975,6 +975,7 @@ html body #chatModal {
     height: var(--ch-vh, 100dvh) !important;
     min-height: var(--ch-vh, 100vh) !important;
     min-height: var(--ch-vh, 100dvh) !important;
+    background: #ffffff !important; /* [FULLBLEED] ukingo wowote wa modal ni rangi ya chat, si ukurasa wa nyuma */
     max-height: none !important;
     margin: 0 !important;
     padding: 0 !important;
