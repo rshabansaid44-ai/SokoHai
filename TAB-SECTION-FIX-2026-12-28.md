@@ -133,3 +133,39 @@ deploys. From an authenticated Windows clone at `c2eff2b`:
 `git pull .\sokohai-forensic.bundle main` → `git push newgithub main` →
 `firebase deploy --only hosting` (and rebuild the APK on a machine with the
 Android SDK via `node tools/release_android.mjs`).
+
+---
+
+## Addendum 2 (same day): lazy-load buffer of 20 + visible "Inapakia" loading
+
+Owner follow-up, verified on the local server (rebuilt `dist`, port 8080,
+headless Chromium, production data):
+
+Before this round, deep audit showed: (a) the "Inapakia bidhaa zaidi…"
+spinner was removed ~420 ms after each lazy trigger regardless of whether
+the page fetch had finished — in practice it was **never seen** on screen;
+(b) on a fast jump to the bottom the viewport could sit over empty space
+while the next page loaded, with the sentinel spinner below the fold.
+
+Changes (`js/app/60-lazy-feed.js`, `js/app/00-bootstrap.js` sentinel paint):
+- Pages remain **20 per fetch**; prefetch margin raised 900px → **1800px**, so
+  the next page loads while ~20 posts are still ahead of the user (checked
+  live: Bidhaa opens with 40 cards already loaded/buffered) and re-arms after
+  every paint to keep the buffer filled.
+- `is-loading` is now held **until the tab fetch actually finishes**
+  (`checkLoading` polls `_tabFeed.loading`, up to ~15 s), instead of a fixed
+  420 ms.
+- A viewport-fixed pill (**"Inapakia bidhaa zaidi…"** + spinner, above the
+  bottom nav) is shown whenever a tab page fetch is in flight — visible even
+  after deep/fast scrolling where the grid-end sentinel is off-screen.
+  Verified by screenshot mid-fetch on Bidhaa (fast jump + slow scroll);
+  pill hides when the page lands.
+
+Also re-verified this round on the local server: Mnada mode chip opens the
+rules modal and filters after "NIMEELEWA, ENDELEA" (exactly 1 eligible auction
+listing exists in DB); Huduma chips physical=2 / online=1; category strip
+CAT-12 = 3; zero console errors. Tests: alignment 56/56, forensic 65/65,
+legacy 94/94, filter 67/67, listing-visibility 105/105, home-ads 45/45,
+stock-truth 79/79; Android verifier 12/12. Deployment note unchanged: fixes
+are committed + bundled locally; production updates only after owner
+pull → push → `firebase deploy --only hosting`.
