@@ -1,0 +1,103 @@
+# Tab & Section-Name Fix — 2026-12-28 (follow-up to forensic delivery 0de0e5e)
+
+## Symptom (owner report)
+Posts visible on **Home** only — on the **Bidhaa / Huduma / Usafiri** tabs there were
+no posts, and section names had to match the real stored section names.
+
+## Root causes found (all measured, read-only production census + real UI runs)
+
+1. **Tab first page depended solely on a Firestore listener.**
+   Home (`all`) loads with `getDocs`; tabs loaded their first page only from
+   `onSnapshot(..., { includeMetadataChanges: true })`. Measured on the real
+   build (headless Chromium, production Firebase): that listener subscribed
+   and **never fired and never errored** (12–25 s windows, several variants),
+   while `getDocs` on the identical query returned instantly. Result:
+   Bidhaa showed only legacy (no-`createdAt`) rows, Huduma/Usafiri showed
+   nothing (all their rows have `createdAt`), skeleton cleared after 9 s to a
+   blank grid with stale Home rails on screen.
+
+2. **Section/category names sent by the UI did not exist in the data.**
+   - Usafiri chip sent `'Product'` — stored `supportedServices` values are
+     `Passenger / Parcel / Parcels / Cargo` (form writes `Parcel`). The chip
+     could never match (0 results always).
+   - 86 of 92 eligible products carried `category` values with **no taxonomy
+     mapping** (`Home` 27, `Electronics` 19, `Kielektroniki na Teknolojia` 8,
+     …). Category chips resolved server-side to CAT ids whose `in` list never
+     contained those stored values → empty category views.
+   - 16 eligible products have **no `category` at all** → unreachable by any
+     chip (`where category in [...]` never returns docs missing the field).
+
+3. **Drivers composite index is not deployed.**
+   `supportedServices + createdAt` exists in `firestore.indexes.json` but
+   production returns `failed-precondition` for that query (verified with
+   live `getDocs`). Every server-side drivers-section query (e.g. Cargo)
+   failed. Other plan indexes (products `saleMode`/`category`, services
+   `category`) **are** deployed and work.
+
+## Fixes (code only — no production writes, no rules/index deployment, no backfill)
+
+- **`js/app/00-bootstrap.js` (tab path in `loadMainFeed`):** first page is now
+  also seeded with `getDocs` on the same query (race-guarded: skipped if the
+  listener already delivered docs; listener kept for realtime). `applySnapshot`
+  hoisted so seed and listener share one apply path. Seed/sweep failures paint
+  the honest current state instead of leaving a blank grid.
+- **`shared/feed-query-core.mjs`:** delivery-section alias groups
+  (`Parcel = Parcels = Product(legacy)`, `Passenger` incl. category
+  `"Usafiri wa Watu"`, `Cargo`, `Emergency = Express`) with
+  `itemMatchesDeliverySection`. **All** drivers sections are now client-side
+  filters (`clientSection`) over the plain ordered query — no composite index
+  needed; loader's auto-more walks pages until the filtered count reaches the
+  render limit. `CAT-44` (OTHER) is likewise client-filtered (`clientCategory`)
+  so uncategorized products are reachable.
+- **`shared/category-filter-core.mjs`:** empty `category` matches CAT-44.
+- **`shared/taxonomy-legacy-mapping.js`** (+ regenerated projections via
+  `tools/build_product_schema_bridge.mjs`): reviewed mappings for every
+  category value actually stored in production (38 distinct values; orphans
+  86 → 0 named values; verified chip-by-id counts == canonical counts).
+- **`index.html`:** Usafiri chip now sends `'Parcel'` (label unchanged:
+  "Kawaida (Parcels)"). `43-delivery-choice.js` accepts `parcel/parcels`.
+- **Android assets** re-synced (658 files); verifier 12/12. No APK built
+  (no Android SDK in this environment — run `tools/release_android.mjs` on
+  the owner/CI machine as before).
+
+## Verification (real UI, production data, read-only)
+
+Headless Chromium against the rebuilt `dist`, clicking the real bottom-nav tabs:
+
+| View | Before | After |
+|---|---|---|
+| Home | 104 rows (91p/4s/9d) | 104 ✓ |
+| Bidhaa (Zote) | ordered docs 0 — newest 54 missing | seed docs 20, legacy 38, 20 cards, scroll pages to all 92 ✓ |
+| Huduma (Zote) | blank (0) | 4 services ✓ |
+| Usafiri (Zote) | blank (0) | 9 drivers ✓ |
+| Usafiri chip Parcel | 0 (`Product`) | 5 (2× Parcel + 3× Parcels) ✓ |
+| Usafiri chip Passenger | 0/index error | 3 (2× Passenger + 1× "Usafiri wa Watu") ✓ |
+| Usafiri chip Cargo | 0 (index missing) | 2 ✓ |
+| Usafiri chip Emergency | 0 | 0 with proper empty-state message (no such drivers in DB) ✓ |
+| Bidhaa category CAT-09 | ~0–3 | 11 on first page, 28 total across pages ✓ |
+| Bidhaa category CAT-44 | 1 | 17 (16 uncategorized + 1 mapped) ✓ |
+
+## Tests
+
+- `test_tab_section_alignment` (new): **46/46**
+- `test_legacy_feed_visibility`: **94/94** (oracle updated to the new intended
+  drivers rule, with rationale in-code; +6 assertions)
+- `test_forensic_feed_persistence` 65/65 · `test_filter_pipeline` 67/67 ·
+  `test_listing_visibility` 105/105 · `test_backfill_createdat_plan` 35/35 ·
+  `test_home_ads_product_cards_contract` 45/45 ·
+  `test_marketplace_stock_truth` 79/79 · `test_firebase_env` 34/34 ·
+  Android assets verifier 12/12 · taxonomy bridge `--check` PASS ×3
+- Pre-existing failures unchanged (verified against clean `0de0e5e`):
+  `test_card_discovery` 56 pass / 11 fail; `test_chat_home_identity_contract`
+  29 pass / 1 fail ("order group label rendered").
+
+## Not done / owner notes
+
+- **No push succeeded from this sandbox** (no GitHub credentials — same as the
+  previous delivery; see transfer commands below). No deployment performed.
+- Optional later: deploy `firestore:indexes` so the drivers composite index
+  exists; the code no longer depends on it, so this is efficiency-only.
+- Backfill of `createdAt` (38 legacy products) remains prepared-but-unrun,
+  awaiting explicit owner approval (unchanged from forensic delivery).
+- Bidhaa category/Zote first paint shows the first server page's eligible
+  subset by design (20 docs/page); scrolling pages through all eligible rows.
