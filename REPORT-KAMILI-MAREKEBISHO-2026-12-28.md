@@ -171,3 +171,25 @@ d5cb693 Fix disappearing products/posts: exhaustive pagination, realtime rebuild
 - `TAB-SECTION-FIX-2026-12-28.md` — ripoti ya tab/muingiliano/lazy (Addendum 1–4)
 - `forensic-2026-12-28/` — bundle, `fix.patch`, scripts za audit (tab_audit8–12b), outputs, screenshots (shot2–shot8)
 - `forensic-2026-12-28/github-push/` — kifurushi cha mwisho cha push (bundle + patch + maagizo + script)
+
+---
+
+## 8) Addendum — Typing bar ya chat iliyofichwa na keyboard (2026-12-28, baada ya kifurushi cha push)
+
+**Tatizo (mmiliki):** wakati unaandika kwenye chat, typing bar inafichwa — unashindwa kuona unachoandika.
+
+**Sababu za mzizi (mbili, zimepatikana kwa probe ya browser `chat_keyboard_probe.mjs`):**
+1. **CSS ya mwisho ilipita juu ya ufuatiliaji wa keyboard:** `css/91-chat-conversation.css` (inapakia baada ya 46) ilikuwa na `html body #chatModal { inset:0 !important; height/min-height:100dvh !important; }` — specificity sawa na 46-fullscreen-pages lakini baadaye, hivyo ilishinda `height: var(--ch-vh)` ya 46. Matokeo ya probe: JS ilichapisha `--ch-vh:520px` lakini urefu wa modal ulibaki 900px, composer bottom=890 > sehemu inayoonekana 660 → **haionekani**.
+2. **Gate ya `vp.scale === 1`** katika `syncViewport` (104-chat-shell.js): ukurasa ukiwa umezoom (pinch) wakati keyboard iko wazi, vars zilifutwa kabisa → modal inarudi 100dvh → typing bar nyuma ya keyboard.
+
+**Marekebisho:**
+- `css/91-chat-conversation.css`: kanuni ya #chatModal sasa inafuata `top: var(--ch-vtop)`, `height/min-height: var(--ch-vh, 100dvh)` (bila `inset:0`/`bottom:0` iliyofunga). Bila keyboard vars = urefu wa skrini (mwonekano ule ule).
+- `js/app/104-chat-shell.js`: gate ya scale imeondolewa — vars zinachapishwa kwa scale yoyote; wakati keyboard iko wazi na input imefokasi, messages husogeza hadi ujumbe wa mwisho; focus ina resync baada ya 350ms (keyboard ikishafunguka kikamilifu).
+- `index.html`: viewport meta inaongeza `interactive-widget=resizes-content` (Android Chrome inapunguza layout viewport na keyboard — msaada wa ziada kwa screens zote za full-height).
+
+**Uthibitisho:**
+- Probe ya browser (visualViewport bandia, dist :8080): **kabla** — KEYBOARD scale=1: modalH=900 (vars 520 hazikutumika), composerVisible=false; scale=1.25: vars zimefutwa, false. **Baada** — scale=1: modalH=520/top=140, compBottom 650 ≤ 660 visible=true; scale=1.25: modalH=480/top=200, visible=true; FOCUSED: true; keyboard ikifungwa: modalH=900 visible=true (hakuna regression). Screenshot: `shot9_chat_keyboard_open.png`. 0 console errors.
+- `test_chat_composer_spec.mjs`: **119/119 PASS** (pamoja na "keyboard: composer haifichwi chini ya keyboard" + multiline/typing).
+- `test_chat_home_identity_contract`: 29p/1f — ile ile ya awali ya pre-existing, hakuna regression. Alignment 59/59. Android assets synced + verifier 12/12.
+
+Komiti: fix(chat) + Android sync + addendum hii. Bundle/patch/kifurushi cha push vimezalishwa upya kwenye HEAD hii (tazama MAAGIZO-YA-GITHUB-PUSH.md kwa hash + SHA-256 mpya).
