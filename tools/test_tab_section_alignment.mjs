@@ -148,5 +148,19 @@ const CENSUS_CATEGORY_VALUES = [
   ok('wiring: chanzo cha ukweli kina mappings za census', leg.indexOf("'Home': 'CAT-09'") !== -1 && leg.indexOf("'Electronics': 'CAT-11'") !== -1);
 }
 
+/* ================= F. MUINGILIANO: kusafisha kati ya tabs ============== */
+
+{
+  const bs2 = read('js/app/00-bootstrap.js');
+  ok('muingiliano: helper ya kusafisha rails ipo', bs2.indexOf('skh.clearMarketplaceSections = function clearMarketplaceSections()') !== -1);
+  ok('muingiliano: signals hazichori data ya tab iliyopita', bs2.indexOf('const __stale = __curCol') !== -1);
+  const st = read('js/app/08-app-state.js');
+  const calls = (st.match(/_clearStaleTabRails\(\);/g) || []).length;
+  ok('muingiliano: updateApp + sehemu za huduma/usafiri husafisha kabla ya kupakia', calls >= 3, 'calls=' + calls);
+  ok('muingiliano: _visibleFeedItems husafishwa wakati wa kubadili tab', st.indexOf('_clearStaleTabRails();') !== -1 && st.indexOf('skh._visibleFeedItems = [];') !== -1);
+  const mk = read('js/app/01-market.js');
+  ok('muingiliano: kubadili kategoria husafisha rails za zamani', mk.indexOf('skh.clearMarketplaceSections()') !== -1);
+}
+
 console.log('\nTAB/SECTION ALIGNMENT: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -2785,7 +2785,17 @@ skh.loadMainFeed = function loadMainFeed(collectionToFetch = 'products') {
         return;
     }
     skh.loadMarketSearchSignals().then(function () {
-        if (skh._visibleFeedItems && skh._visibleFeedItems.length) skh.renderMarketplaceSections(skh._visibleFeedItems);
+        /* [MUINGILIANO 2026-12-28] _visibleFeedItems inaweza kuwa ya tab
+           iliyopita ikiwa mtumiaji amebadilisha tab wakati ishara
+           zinapakia — kamwe usichore rails za collection isiyolingana
+           na tab iliyo wazi sasa. */
+        if (skh._visibleFeedItems && skh._visibleFeedItems.length) {
+            const __curCol = skh.currentFeedCollection || 'all';
+            const __stale = __curCol !== 'all' && skh._visibleFeedItems.some(function (it) {
+                return (it.collectionName || 'products') !== __curCol;
+            });
+            if (!__stale) skh.renderMarketplaceSections(skh._visibleFeedItems);
+        }
     });
     
     // [FIX: bottom nav kupotea] Ukitazama soko (buyer mode), hakikisha upau wa juu,
@@ -4441,6 +4451,24 @@ skh.renderMarketplaceSections = function renderMarketplaceSections(items) {
         allEmptyNote.hidden = true;
     }
     return sections;
+};
+
+/* [MUINGILIANO 2026-12-28] Safisha rails za soko (slider1–4) mara moja node
+   tab inabadilika. Bila hii, bidhaa/huduma za tab iliyopita zilikuwa
+   zikionekana ndani ya tab mpya kwa sekunde chache wakati ukurasa wa
+   kwanza unapakia (grid husafishwa na loadMainFeed, rails ziko nje ya
+   grid). Paint inayofuata hujaza rails za tab mpya tu. */
+skh.clearMarketplaceSections = function clearMarketplaceSections() {
+    ['slider1', 'slider2', 'slider3', 'slider4'].forEach(function (id) {
+        const host = document.getElementById(id);
+        if (!host) return;
+        host.innerHTML = '';
+        const section = host.closest('section');
+        if (section) section.hidden = true;
+    });
+    const note = document.getElementById('skhRailsAllEmpty');
+    if (note) note.hidden = true;
+    skh.marketplaceSections = null;
 };
 
 // Continuous shortest-lane placement on the existing feed and its existing cards.

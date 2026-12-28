@@ -464,6 +464,10 @@ window.selectAdvancedCategory = function(catName, sectionName = null) {
         if(filterRow) { filterRow.style.animation = 'none'; setTimeout(() => filterRow.style.animation = 'slideInFromRight 0.5s ease forwards', 10); }
     }
 
+    /* [MUINGILIANO 2026-12-28] Kategoria mpya = rails na _visibleFeedItems
+       za kategoria iliyopita husafishwa kabla ya kupakia mpya. */
+    skh._visibleFeedItems = [];
+    try { if (typeof skh.clearMarketplaceSections === 'function') skh.clearMarketplaceSections(); } catch (e) {}
     skh.currentLimit = 20;
     skh.loadMainFeed(skh.currentFeedCollection);
     window.scrollTo({top: 0, behavior: 'smooth'});
