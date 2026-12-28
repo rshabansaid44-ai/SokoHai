@@ -13,6 +13,14 @@ let pendingGoogleLink = null;
 
 // Onyesha / ficha kitufe cha "+" (UZA) kwenye bottom nav.
 // Nav tabs hubaki Ã¢â‚¬â€ ni kitufe cha "+" tu kinachobadilika.
+/* [MUINGILIANO 2026-12-28] Safisha mabaki ya tab/sehemu iliyopita mara
+   moja kabla ya kupakia mpya: _visibleFeedItems ya zamani na rails za
+   soko hazionekani wala hazichorwi upya ndani ya tab mpya. */
+function _clearStaleTabRails() {
+    skh._visibleFeedItems = [];
+    try { if (typeof skh.clearMarketplaceSections === 'function') skh.clearMarketplaceSections(); } catch (e) {}
+}
+
 window.setSellFab = function(show) {
     const wrap = document.querySelector('.bottom-area-wrapper');
     if (!wrap) return;
@@ -84,6 +92,7 @@ window.updateApp = function(mode, el = null) {
     }
     
     // 5. Pakia data mpya
+    _clearStaleTabRails();
     skh.currentLimit = 20;
     try { skh.loadMainFeed(skh.currentFeedCollection); } catch(e) {
         console.warn('[updateApp] loadMainFeed imeshindikana:', e && e.message);
@@ -115,6 +124,7 @@ window.setServiceSection = function(section, btnElement) {
     if(btnElement) btnElement.classList.add('active');
 
     // Vuta matangazo mapya
+    _clearStaleTabRails();
     skh.currentLimit = 20;
     skh.loadMainFeed('services');
 };
@@ -138,6 +148,7 @@ window.setDeliverySection = function(section, btnElement) {
     skh.activeDeliverySection = section;
 
     // 3. Vuta upya madereva/vyombo kulingana na kigezo ulichochagua
+    _clearStaleTabRails();
     skh.currentLimit = 20;
     skh.loadMainFeed('drivers'); // Hapa tunaita function inayopakia feed ya usafiri
     
