@@ -158,6 +158,78 @@ export function mergeLegacyRecords(primary, sweep, opts) {
  *          activeDeliverySection?:string, activeMarketMode?:string}} input
  * @returns {{collection:string, wheres:Array, ordered:boolean, limit:number, legacyLimit:number}}
  */
+/**
+ * [TAB/SECTION NAME ALIGNMENT 2026-12-28] Majina halisi ya sehemu za USAFIRI
+ * yaliyohifadhiwa kwenye `supportedServices` ya madereva wa production
+ * (census ya 2026-12-28): "Passenger", "Parcel", "Parcels", "Cargo".
+ * Wakati chip ya zamani ya tab ya Usafiri ilituma 'Product' — thamani
+ * isiyopo kwenye DB hata kidogo, hivyo chip hiyo ilikuwa tupu kila mara.
+ * Fomu ya dereva sasa huandika Passenger | Parcel | Cargo; "Parcels"
+ * (wingi) ni andiko la zamani lililopo kwenye madereva waliopo, na
+ * "Usafiri wa Watu" ni jina la kategoria ya dereva mmoja aliyeandika
+ * kategoria badala ya supportedServices.
+ *
+ * Firestore `array-contains` haiwezi kuchanganya Parcel+Parcels kwenye
+ * query moja, kwa hiyo kundi lenye majina mengi (au lenye jina la
+ * kategoria) huchujwa UPEDE WA MTEJA (clientSection kwenye mpango),
+ * si kwa `where` ya server. Cargo (jina moja, lililopo) hubaki server-side.
+ */
+export const DELIVERY_SECTION_GROUPS = Object.freeze({
+  passenger: Object.freeze({
+    values: Object.freeze(['Passenger']),
+    categoryValues: Object.freeze(['Usafiri wa Watu'])
+  }),
+  parcel: Object.freeze({
+    values: Object.freeze(['Parcel', 'Parcels', 'Product']),
+    categoryValues: Object.freeze([])
+  }),
+  cargo: Object.freeze({
+    values: Object.freeze(['Cargo']),
+    categoryValues: Object.freeze([])
+  }),
+  emergency: Object.freeze({
+    values: Object.freeze(['Emergency', 'Express']),
+    categoryValues: Object.freeze([])
+  })
+});
+
+const normSectionName = (v) => String(v == null ? '' : v).trim().toLowerCase();
+
+/**
+ * Kundi la sehemu ya usafiri kwa jina lolote lililopo: jina la chip
+ * ('Parcel'), jina la zamani ('Product'), andiko la DB ('Parcels'),
+ * au jina la kategoria ('Usafiri wa Watu').
+ * @returns {null|{key:string, values:string[], categoryValues:string[]}}
+ */
+export function deliverySectionGroup(section) {
+  const s = normSectionName(section);
+  if (!s || s === 'all') return null;
+  for (const key of Object.keys(DELIVERY_SECTION_GROUPS)) {
+    const g = DELIVERY_SECTION_GROUPS[key];
+    if (s === key) return { key, values: g.values.slice(), categoryValues: g.categoryValues.slice() };
+    if (g.values.some((v) => normSectionName(v) === s)) return { key, values: g.values.slice(), categoryValues: g.categoryValues.slice() };
+    if (g.categoryValues.some((v) => normSectionName(v) === s)) return { key, values: g.values.slice(), categoryValues: g.categoryValues.slice() };
+  }
+  return null;
+}
+
+/**
+ * Je, dereva huyu anaingia kwenye sehemu hii ya usafiri? Majina yote
+ * yaliyohifadhiwa ya kundi hulingana (Parcel = Parcels = Product ya
+ * zamani), na jina la kategoria la kundi nalo hulingana. Kwa sehemu
+ * isiyojulikana: usawa kamili wa zamani kwenye supportedServices.
+ */
+export function itemMatchesDeliverySection(item, section) {
+  if (!item || typeof item !== 'object') return false;
+  const group = deliverySectionGroup(section);
+  const ss = Array.isArray(item.supportedServices) ? item.supportedServices.map(normSectionName) : [];
+  if (!group) return ss.indexOf(normSectionName(section)) !== -1;
+  const vals = group.values.map(normSectionName);
+  if (ss.some((v) => vals.indexOf(v) !== -1)) return true;
+  const cat = normSectionName(item.category || '');
+  return !!cat && group.categoryValues.map(normSectionName).indexOf(cat) !== -1;
+}
+
 export function feedFilterPlan(input) {
   const i = input || {};
   const collection = String(i.collection || 'products');
@@ -181,16 +253,52 @@ export function feedFilterPlan(input) {
   const isSectionFilter = isDrivers && !!section && section !== 'all';
 
   const wheres = [];
+  // [TAB/SECTION ALIGNMENT 2026-12-28] Vichujio ambavyo haviwezi kufanywa
+  // server-side kwa sababu ya majina halisi yaliyohifadhiwa (tazama
+  // DELIVERY_SECTION_GROUPS hapo juu) — loader hupakia kurasa bila `where`
+  // hiyo na kuchuja upande wa mteja, ukiendeleza kurasa hadi idadi
+  // iliyochujwa itoshe. Bila hizi, chip hizo zilikuwa tupu kila mara.
+  let clientSection = null;
+  let clientCategory = false;
   if (isModeFilter) wheres.push({ field: 'saleMode', op: '==', value: mode });
-  else if (isSectionFilter) wheres.push({ field: 'supportedServices', op: 'array-contains', value: section });
+  else if (isSectionFilter) {
+    /* [INDEX YA DRIVERS 2026-12-28] KABLA Cargo (jina moja) ilibaki
+       server-side: array-contains + orderBy createdAt. Imethibitishwa
+       kwenye production (getDocs moja kwa moja): index ya
+       supportedServices+createdAt iko kwenye firestore.indexes.json
+       lakini HAIJADEPLOYWA — query hiyo inarudisha failed-precondition
+       kila mara, na chip ya Cargo ilikuwa tupu siku zote. SASA sehemu
+       ZOTE za usafiri huchujwa upande wa mteja juu ya ukurasa wa kawaida
+       (orderBy pekee — index ya msingi inatosha, hakuna composite
+       inayohitajika); loader inaendeleza kurasa (auto-more) hadi idadi
+       iliyochujwa itoshe renderLimit au server iishe. Ukusanyaji wa
+       madereva ni mdogo (9), na hata ukikua, ukurasa wa kwanza wa
+       mchanganyiko ni ule ule span unaopakiwa Zote. */
+    const group = deliverySectionGroup(section);
+    clientSection = {
+      group: group ? group.key : normSectionName(section),
+      section: section,
+      values: group ? group.values : [section],
+      categoryValues: group ? group.categoryValues : []
+    };
+  }
   else if (isCategoryFilter) {
-    if (catValues.length > 1) wheres.push({ field: 'category', op: 'in', value: catValues });
+    if (catValues.indexOf('CAT-44') !== -1) {
+      // CAT-44 = OTHER/HAIPO HAPA. Bidhaa zisizo na `category` kabisa
+      // hazirudishiwi na `where category in [...]` (Firestore hairudishi
+      // hati zisizo na field) — huchujwa upande wa mteja, ambapo
+      // categoryMatches inatambua CAT-44 pamoja na category tupu.
+      clientCategory = true;
+    }
+    else if (catValues.length > 1) wheres.push({ field: 'category', op: 'in', value: catValues });
     else wheres.push({ field: 'category', op: '==', value: cat });
   }
 
   return {
     collection,
     wheres,
+    clientSection,
+    clientCategory,
     // Njia ya kudumu: mpya kwanza, inatumia index zilizopo.
     ordered: true,
     limit: FEED_PAGE_LIMIT,

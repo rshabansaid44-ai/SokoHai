@@ -22,7 +22,8 @@ import { fileURLToPath } from 'node:url';
 import {
   timestampOf, hasUsableCreatedAt, isLegacyRecord, sortByCreatedSafe, recordKey,
   mergeLegacyRecords, feedFilterPlan, sweepNeeded, markSwept, sweepCacheKey,
-  LEGACY_SWEEP_LIMIT, FEED_PAGE_LIMIT, shouldSweepMore, LEGACY_SWEEP_MAX_PAGES
+  LEGACY_SWEEP_LIMIT, FEED_PAGE_LIMIT, shouldSweepMore, LEGACY_SWEEP_MAX_PAGES,
+  deliverySectionGroup
 } from '../shared/feed-query-core.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -127,7 +128,18 @@ function legacyOracle(input) {
   if (isModeFilter) return [{ field: 'saleMode', op: '==', value: currentActiveMode }];
   if (collection === 'drivers') {
     if (input.activeDeliverySection && input.activeDeliverySection !== 'all') {
-      return [{ field: 'supportedServices', op: 'array-contains', value: input.activeDeliverySection }];
+      /* [TAB/SECTION ALIGNMENT 2026-12-28 + INDEX] Sheria MPYA iliyokusudiwa:
+         sehemu ZOTE za usafiri huchujwa upande wa mteja (clientSection),
+         kamwe si array-contains ya server. Sababu mbili, zote zimepimwa
+         production (2026-12-28):
+         (1) majina mengi yaliyohifadhiwa (Parcel/Parcels) hayawezi
+             kuchanganywa na array-contains moja; chip ya zamani ilituma
+             'Product' — thamani isiyopo kwenye DB hata kidogo;
+         (2) index ya supportedServices+createdAt iko kwenye
+             firestore.indexes.json lakini HAIJADEPLOYWA — query ya server
+             ya sehemu yoyote (hata Cargo) inafeli failed-precondition,
+             hivyo chip ya Cargo ilikuwa tupu siku zote. */
+      return [];
     }
     return [];
   }
@@ -178,9 +190,9 @@ function legacyOracle(input) {
     const b = feedFilterPlan({ collection: 'drivers', activeMarketMode: 'mnada', activeCategory: 'Zote' });
     return a.wheres.length === 0 && b.wheres.length === 0;
   })());
-  ok('mpango: usafiri hutumia supportedServices, si category', (() => {
+  ok('mpango: usafiri hutumia sehemu (clientSection), si category', (() => {
     const d = feedFilterPlan({ collection: 'drivers', activeDeliverySection: 'Cargo', activeCategory: 'Simu' });
-    return d.wheres.length === 1 && d.wheres[0].field === 'supportedServices' && d.wheres[0].op === 'array-contains';
+    return d.wheres.length === 0 && !!d.clientSection && d.clientSection.group === 'cargo';
   })());
   ok('mpango: kategoria ya bidhaa inatumia `in` kwa lebo za zamani', (() => {
     const d = feedFilterPlan({ collection: 'products', activeCategory: 'Simu', categoryValues: ['Simu', 'Telefoni'] });
@@ -196,6 +208,34 @@ function legacyOracle(input) {
       && feedFilterPlan({ collection: 'products' }).wheres.length === 0;
   })());
   ok('mpango: hakuna tafsiri ya vigezo => hakuna hitilafu', feedFilterPlan(null).collection === 'products');
+  // [TAB/SECTION ALIGNMENT 2026-12-28] Majina halisi ya sehemu za usafiri:
+  ok('mpango: Parcel haina where ya server (majina mengi DB) bali clientSection', (() => {
+    const d = feedFilterPlan({ collection: 'drivers', activeDeliverySection: 'Parcel' });
+    return d.wheres.length === 0 && !!d.clientSection && d.clientSection.group === 'parcel'
+      && d.clientSection.values.indexOf('Parcels') !== -1 && d.clientSection.values.indexOf('Parcel') !== -1;
+  })());
+  ok('mpango: jina la zamani la chip "Product" linalingana na kundi la parcel', (() => {
+    const d = feedFilterPlan({ collection: 'drivers', activeDeliverySection: 'Product' });
+    return d.wheres.length === 0 && !!d.clientSection && d.clientSection.group === 'parcel';
+  })());
+  ok('mpango: Passenger ni clientSection (jina la kategoria "Usafiri wa Watu")', (() => {
+    const d = feedFilterPlan({ collection: 'drivers', activeDeliverySection: 'Passenger' });
+    return d.wheres.length === 0 && !!d.clientSection && d.clientSection.group === 'passenger'
+      && d.clientSection.categoryValues.indexOf('Usafiri wa Watu') !== -1;
+  })());
+  ok('mpango: Cargo pia ni clientSection (index ya supportedServices haijadeploywa)', (() => {
+    const d = feedFilterPlan({ collection: 'drivers', activeDeliverySection: 'Cargo' });
+    return d.wheres.length === 0 && !!d.clientSection && d.clientSection.group === 'cargo'
+      && d.clientSection.values.indexOf('Cargo') !== -1;
+  })());
+  ok('mpango: CAT-44 OTHER ni kichujio cha mteja (bidhaa bila category)', (() => {
+    const d = feedFilterPlan({ collection: 'products', activeCategory: 'CAT-44', categoryValues: ['CAT-44', 'OTHER / HAIPO HAPA'] });
+    return d.wheres.length === 0 && d.clientCategory === true;
+  })());
+  ok('mpango: kategoria ya kawaida HAIWAKI clientCategory', (() => {
+    const d = feedFilterPlan({ collection: 'products', activeCategory: 'Simu', categoryValues: ['Simu', 'CAT-12'] });
+    return d.clientCategory === false && d.wheres.length === 1;
+  })());
 }
 
 /* ======================= F. mipaka ya sweep ============================= */
