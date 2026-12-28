@@ -4807,7 +4807,7 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
            Badala yake sentinel isiyoonekana: js/app/60-lazy-feed.js huipima kwa
            IntersectionObserver (900px kabla ya mwisho) na kuongeza bidhaa
            kiotomatiki mteja anapokaribia kuscroll.
-           [TATIZO 3 - MAREKEBISHO] Ujumbe huu ulikuwa "Inapakia bidhaa zaidiâ€¦"
+           [TATIZO 3 - MAREKEBISHO] Ujumbe huu ulikuwa "Inapakia bidhaa zaidi\u2026"
            usiyoisha: kwa tab ya HUDUMA, `currentLimit` ilikuwa sawa sawa na idadi
            ya rekodi zilizofanyika filter (4), hivyo hakuna kitu cha kuongeza â€”
            lakini `hasServerMore` ilibaki true kwa sababu ya ukurasa mwingine wa
@@ -4820,7 +4820,7 @@ skh.renderFeedUI = function renderFeedUI(dataArray, feedGrid) {
         const __tabLoadingNow = !!(skh._tabFeed && skh._tabFeed.active && skh._tabFeed.loading);
         html += `<div class="skh-lazy${__tabLoadingNow ? ' is-loading' : ''}" data-skh-lazy="1" data-left="${__left}" style="grid-column:1/-1;">`
             + `<span class="skh-lazy-spin" aria-hidden="true"></span>`
-            + `<small>Inapakia bidhaa zaidiâ€¦</small></div>`;
+            + `<small>Inapakia bidhaa zaidi\u2026</small></div>`;
     }
     feedGrid.innerHTML = html;
     skh.setupAdaptiveFeed(feedGrid);
