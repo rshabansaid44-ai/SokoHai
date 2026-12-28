@@ -208,21 +208,50 @@ function nav() {
 }
 function find(key) { for (const g of SECTIONS) for (const it of g.items) if (it[0] === key) return it; return null; }
 
+/* [FORENSIC FIX 2026-12-28] Admin records ilikuwa limit(50) moja kwa kila
+   sehemu: rekodi ya 51+ haikuonekana kwenye dashboard kamwe, na namba
+   iliyonyeeshwa si idadi halisi. SASA: kusoma kurasa zote hadi collection
+   inapoisika kwa cursor; kikomo cha usalama (10000) huzungumzwa wazi. */
+async function fetchAllAdminDocs(col, extraClauses, pageSize, maxDocs) {
+  var ps = pageSize || 100;
+  var cap = maxDocs || 10000;
+  var rows = [], seen = {}, cursor = null, pages = 0, truncated = false;
+  while (pages < 200) {
+    var clauses = (extraClauses || []).slice();
+    if (cursor) clauses.push(skh.startAfter(cursor));
+    clauses.push(skh.limit(ps));
+    var snap = await skh.getDocs(skh.query.apply(null, [skh.collection(skh.db, col)].concat(clauses)));
+    var docs = (snap && snap.docs) || [];
+    docs.forEach(function (d) {
+      if (!seen[d.id]) { seen[d.id] = 1; rows.push(Object.assign({ __id: d.id }, d.data())); }
+      cursor = d;
+    });
+    pages++;
+    if (rows.length >= cap) { truncated = docs.length >= ps || rows.length > cap; break; }
+    if (!(snap && snap.size >= ps)) break;
+  }
+  return { docs: rows, truncated: truncated };
+}
+
 async function records(spec, title) {
   const main = $('apMain');
   main.innerHTML = '<h1 class="ap-h1">' + esc(title) + '</h1><p class="ap-muted">' + esc(tr('rec_note')) + '</p><div class="ap-loading">' + esc(tr('loading')) + '</div>';
-  let rows = [], err = '';
+  let rows = [], err = '', truncatedFlag = false, totalCount = null;
   try {
-    const q = skh.query(skh.collection(skh.db, spec.col), skh.limit(50));
-    const snap = await skh.getDocs(q);
-    snap.forEach(d => rows.push(Object.assign({ __id: d.id }, d.data())));
+    /* Idadi halisi ya collection (aggregate) kwanza — ili dashboard
+       ionyeshe "N kati ya M" badala ya kudai kwamba 50 ndiyo yote. */
+    if (typeof skh.getCountFromServer === 'function') {
+      try { totalCount = await skh.getCountFromServer(skh.collection(skh.db, spec.col)); } catch (e2) { totalCount = null; }
+    }
+    const res = await fetchAllAdminDocs(spec.col, [], 100, 10000);
+    rows = res.docs; truncatedFlag = res.truncated;
     rows.sort((a, b) => String(b.updatedAt || b.createdAt || b.at || '').localeCompare(String(a.updatedAt || a.createdAt || a.at || '')));
   } catch (e) { err = /permission|insufficient/i.test(String(e && (e.code || e.message))) ? tr('rec_denied') : tr('rec_failed'); }
   const val = (v) => v == null ? '' : (typeof v === 'object' ? (v.seconds ? new Date(v.seconds * 1000).toISOString() : JSON.stringify(v)) : String(v));
   main.innerHTML = '<h1 class="ap-h1">' + esc(title) + '</h1>'
     + (err ? '<div class="ap-empty ap-empty--err">' + esc(err) + '</div>'
       : !rows.length ? '<div class="ap-empty">' + esc(tr('rec_none')) + '</div>'
-      : '<p class="ap-muted">' + rows.length + ' ' + esc(tr('rec_latest')) + ' · <code>' + esc(spec.col) + '</code></p><div class="ap-table-wrap"><table class="ap-table"><thead><tr><th>ID</th>'
+      : '<p class="ap-muted">' + rows.length + (totalCount != null && totalCount !== rows.length ? ' / ' + totalCount : '') + ' ' + esc(tr('rec_latest')) + (truncatedFlag ? ' (kikomo cha usalama kimefikiwa)' : '') + ' · <code>' + esc(spec.col) + '</code></p><div class="ap-table-wrap"><table class="ap-table"><thead><tr><th>ID</th>'
         + spec.fields.map(f => '<th>' + esc(f) + '</th>').join('') + '</tr></thead><tbody>'
         + rows.map(r => '<tr><td><code>' + esc(r.__id.slice(0, 14)) + '</code></td>' + spec.fields.map(f => '<td>' + esc(val(r[f]).slice(0, 80)) + '</td>').join('') + '</tr>').join('')
         + '</tbody></table></div>');
@@ -244,7 +273,16 @@ async function financeConsole() {
     + '<p class="ap-msg" id="apFinMsg" role="alert"></p></section>'
     + '<section class="ap-card"><h3>' + esc(tr('fin_recent_tx')) + '</h3><div id="apFinTx">' + esc(tr('loading')) + '</div></section>';
   const count = async (col, field, value) => {
-    try { return String((await skh.getDocs(skh.query(skh.collection(skh.db, col), skh.where(field, '==', value), skh.limit(200)))).size); }
+    /* [FORENSIC FIX 2026-12-28] KABLA: idadi ilikuwa size ya getDocs(limit 200)
+       — pending withdrawals/open disputes zaidi ya 200 zilionyesha "200"
+       kana kwamba ndiyo idadi halisi. SASA: getCountFromServer (aggregate),
+       na fallback ya kusoma kurasa zote ikiwa aggregate haipatikani. */
+    try {
+      const q = skh.query(skh.collection(skh.db, col), skh.where(field, '==', value));
+      if (typeof skh.getCountFromServer === 'function') return String(await skh.getCountFromServer(q));
+      const res = await fetchAllAdminDocs(col, [skh.where(field, '==', value)], 100, 100000);
+      return String(res.docs.length) + (res.truncated ? '+' : '');
+    }
     catch (e) { return '—'; }
   };
   $('apFinWd').textContent = await count('withdrawal_requests', 'status', 'pending');
@@ -288,9 +326,8 @@ async function notificationsConsole() {
     + '<section class="ap-card"><h3>' + esc(tr('notif_h')) + '</h3><div id="apNotifList">' + esc(tr('loading')) + '</div></section>';
   const load = async () => {
     try {
-      const snap = await skh.getDocs(skh.query(skh.collection(skh.db, 'notifications'), skh.limit(50)));
-      const rows = [];
-      snap.forEach(d => rows.push(Object.assign({ __id: d.id }, d.data())));
+      const _nres = await fetchAllAdminDocs('notifications', [], 100, 10000);
+      const rows = _nres.docs;
       rows.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
       $('apNotifList').innerHTML = rows.length ? '<div class="ap-table-wrap"><table class="ap-table"><thead><tr><th>userId</th><th>type</th><th>title</th><th>createdAt</th><th>read</th></tr></thead><tbody>'
         + rows.map(r => '<tr><td><code>' + esc(String(r.userId || '').slice(0, 18)) + '</code></td><td>' + esc(r.type || '') + '</td><td>' + esc(String(r.title || '').slice(0, 60)) + '</td><td>' + esc(r.createdAt || '') + '</td><td>' + (r.read ? '✓' : '—') + '</td></tr>').join('')

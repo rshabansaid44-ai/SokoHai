@@ -273,9 +273,23 @@ window.skhRouteMatcherRank = function (drivers, crit) {
 
 // ---------- Vuta magari kutoka Firestore na kuyapanga ----------
 window.skhRouteMatchVehicles = async function (crit) {
-    const snap = await skh.getDocs(skh.query(skh.collection(skh.db, 'drivers'), skh.limit(400)));
+    /* [FORENSIC FIX 2026-12-28] KABLA: limit(400) moja -- gari la 401+ halikuweza
+       kamwe kupatikana na route matcher, hata kama linalingana kikamilifu.
+       SASA: kurasa zote hadi inapoisika (kikomo cha usalama 5000). */
     const drivers = [];
-    snap.forEach(function (d) { drivers.push(Object.assign({ id: d.id }, d.data())); });
+    if (typeof skh.collectAllPages === 'function') {
+        const res = await skh.collectAllPages(async function (cursorDoc, pageSize) {
+            const clauses = [];
+            if (cursorDoc) clauses.push(skh.startAfter(cursorDoc));
+            clauses.push(skh.limit(pageSize));
+            const snap2 = await skh.getDocs(skh.query(skh.collection(skh.db, 'drivers'), ...clauses));
+            return (snap2 && snap2.docs) || [];
+        }, { pageSize: 100, maxDocs: 5000 });
+        (res.docs || []).forEach(function (d) { drivers.push(Object.assign({ id: d.id }, d.data())); });
+    } else {
+        const snap = await skh.getDocs(skh.query(skh.collection(skh.db, 'drivers'), skh.limit(400)));
+        snap.forEach(function (d) { drivers.push(Object.assign({ id: d.id }, d.data())); });
+    }
     return window.skhRouteMatcherRank(drivers, crit);
 };
 

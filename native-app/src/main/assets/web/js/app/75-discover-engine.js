@@ -677,6 +677,34 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
     var allListings = [];
     var sourceErrors = [];
 
+    /* [FORENSIC FIX 2026-12-28] Discover ilikuwa na kikomo cha kwanza
+       (products 30 / services 50 / drivers 50 / profiles 50) — bidhaa ya
+       31+ haikuwahi kuonekana kwenye Discover, na mwanga wa cache <20
+       ulibadilisha ukubwa wa sampuli. SASA: pale ambapoDiscover inahitaji
+       server data (swali au cache nyembamba), inasoma kurasa zote kwa
+       cursor hadi inapoisika. Cache ni ya kwanza kwa kasi, si chanzo cha
+       ukweli. */
+    async function discoverFetchMore(col, baseClauses, pageSize) {
+      var collected = [];
+      var seen = {};
+      var cursor = null;
+      var pages = 0;
+      while (pages < 50) {
+        var clauses = (baseClauses || []).slice();
+        if (cursor) clauses.push(skh.startAfter(cursor));
+        clauses.push(skh.limit(pageSize || 100));
+        var snap = await skh.getDocs(skh.query.apply(null, [skh.collection(skh.db, col)].concat(clauses)));
+        var docs = (snap && snap.docs) || [];
+        docs.forEach(function (d) {
+          if (!seen[d.id]) { seen[d.id] = 1; collected.push(d); }
+          cursor = d;
+        });
+        pages++;
+        if (!(snap && snap.size >= (pageSize || 100))) break;
+      }
+      return collected;
+    }
+
     // Fetch from Firestore + cache
     // Products
     if (entityTypes.indexOf(ENTITY_TYPE.PRODUCT) !== -1) {
@@ -689,15 +717,28 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
         if (q || products.length < 20) {
           try {
             // [FIX §11/§53] Bounded to 30 results — was limit(100) which violates cost spec
-            var productQuery = state.category
-              ? skh.query(skh.collection(skh.db, 'products'), skh.where('category', '==', state.category), skh.orderBy('createdAt', 'desc'), skh.limit(30))
-              : skh.query(skh.collection(skh.db, 'products'), skh.orderBy('createdAt', 'desc'), skh.limit(30));
-            var snap = await skh.getDocs(productQuery);
-            snap.forEach(function (d) {
+            var productClauses = state.category
+              ? [skh.where('category', '==', state.category), skh.orderBy('createdAt', 'desc')]
+              : [skh.orderBy('createdAt', 'desc')];
+            var fetchedProducts = await discoverFetchMore('products', productClauses, 100);
+            fetchedProducts.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'products' }, d.data());
               if (!products.find(function (p) { return p.id === data.id; })) products.push(data);
             });
           } catch (e) { sourceErrors.push({source:'products',code:e&&e.code||'error'}); console.warn('[discover] products fetch', e); }
+        }
+        /* [FORENSIC FIX 2026-12-28] orderBy('createdAt') huwafuta wale wasio na
+           createdAt (legacy) — waliongeza kwenye cache pekee. Discover sasa
+           huwavuta wenyewe kwa sweep ya kina bila orderBy. */
+        if (q || products.length < 20) {
+          try {
+            var legacyProductDocs = await discoverFetchMore('products', state.category ? [skh.where('category', '==', state.category)] : [], 100);
+            legacyProductDocs.forEach(function (d) {
+              var data = Object.assign({ id: d.id, collectionName: 'products' }, d.data());
+              if (data.createdAt) return; // moderns already came via ordered query/cache
+              if (!products.find(function (p) { return p.id === data.id; })) products.push(data);
+            });
+          } catch (e) { /* legacy sweep is additive */ }
         }
         products.forEach(function (p) {
           if (typeof skh.productEligible === 'function' && !skh.productEligible(p)) return;
@@ -735,15 +776,25 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
         var services = (skh.cachedItems || []).filter(function (it) { return (it.collectionName || '') === 'services'; });
         if (q || services.length < 10) {
           try {
-            var serviceQuery = state.category
-              ? skh.query(skh.collection(skh.db, 'services'), skh.where('category', '==', state.category), skh.orderBy('createdAt', 'desc'), skh.limit(50))
-              : skh.query(skh.collection(skh.db, 'services'), skh.orderBy('createdAt', 'desc'), skh.limit(50));
-            var sSnap = await skh.getDocs(serviceQuery);
-            sSnap.forEach(function (d) {
+            var serviceClauses = state.category
+              ? [skh.where('category', '==', state.category), skh.orderBy('createdAt', 'desc')]
+              : [skh.orderBy('createdAt', 'desc')];
+            var fetchedServices = await discoverFetchMore('services', serviceClauses, 100);
+            fetchedServices.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'services' }, d.data());
               if (!services.find(function (s) { return s.id === data.id; })) services.push(data);
             });
           } catch (e) { sourceErrors.push({source:'services',code:e&&e.code||'error'}); }
+        }
+        if (q || services.length < 10) {
+          try {
+            var legacyServiceDocs = await discoverFetchMore('services', state.category ? [skh.where('category', '==', state.category)] : [], 100);
+            legacyServiceDocs.forEach(function (d) {
+              var data = Object.assign({ id: d.id, collectionName: 'services' }, d.data());
+              if (data.createdAt) return;
+              if (!services.find(function (s2) { return s2.id === data.id; })) services.push(data);
+            });
+          } catch (e) { /* legacy sweep is additive */ }
         }
         services.forEach(function (s) {
           var listing = buildDiscoverListing(s, ENTITY_TYPE.SERVICE);
@@ -766,8 +817,8 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
         var drivers = (skh.cachedItems || []).filter(function (it) { return (it.collectionName || '') === 'drivers'; });
         if (q || drivers.length < 10) {
           try {
-            var dSnap = await skh.getDocs(skh.query(skh.collection(skh.db, 'drivers'), skh.orderBy('createdAt', 'desc'), skh.limit(50)));
-            dSnap.forEach(function (d) {
+            var fetchedDrivers = await discoverFetchMore('drivers', [skh.orderBy('createdAt', 'desc')], 100);
+            fetchedDrivers.forEach(function (d) {
               var data = Object.assign({ id: d.id, collectionName: 'drivers' }, d.data());
               if (!drivers.find(function (x) { return x.id === data.id; })) drivers.push(data);
             });
@@ -793,8 +844,8 @@ import { parseDiscoverQuery, validLocationContext, publicProfileProjection, cata
     var sharedUsers = [];
     if (needUsers) {
       try {
-        var uSnap = await skh.getDocs(skh.query(skh.collection(skh.db, 'publicProfiles'), skh.where('discoverable', '==', true), skh.limit(50)));
-        uSnap.forEach(function (d) {
+        var fetchedProfiles = await discoverFetchMore('publicProfiles', [skh.where('discoverable', '==', true)], 100);
+        fetchedProfiles.forEach(function (d) {
           var raw = d.data() || {}; raw.uid = raw.uid || d.id;
           var u = publicProfileProjection(raw);
           if (u) sharedUsers.push(u);

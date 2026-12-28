@@ -285,22 +285,52 @@
         var s = skh();
         if (!s || !s.db) return Promise.reject(new Error('no-db'));
         var failures = 0;
-        var safe = function (q) {
-            return s.getDocs(q).catch(function () { failures++; return { forEach: function () {} }; });
-        };
+        /* [FORENSIC FIX 2026-12-28] Kisomaji cha kurasa zote: ordered
+           (createdAt desc) au legacy unordered, hadi inapoisika.
+           Hurejesha snapshot-wrapper yenye forEach/docs ili fan-in
+           ibaki sawa. Kikomo cha usalama default 1000 kwa kila aina. */
+        function fetchAllOrdered(col, maxDocs, legacy) {
+            var cap = maxDocs || 1000;
+            var collected = [], seen = {}, cursor = null, pages = 0;
+            function nextPage() {
+                var clauses = [];
+                if (!legacy) clauses.push(s.orderBy('createdAt', 'desc'));
+                if (cursor) clauses.push(s.startAfter(cursor));
+                clauses.push(s.limit(100));
+                return s.getDocs(s.query.apply(null, [s.collection(s.db, col)].concat(clauses))).then(function (snap) {
+                    var docs = (snap && snap.docs) || [];
+                    docs.forEach(function (d) {
+                        if (!seen[d.id]) { seen[d.id] = 1; collected.push(d); }
+                        cursor = d;
+                    });
+                    pages++;
+                    if (collected.length >= cap) return collected;
+                    if (!(snap && snap.size >= 100)) return collected;
+                    if (pages >= 50) return collected;
+                    return nextPage();
+                }).catch(function () { failures++; return collected; });
+            }
+            return nextPage().then(function (all) {
+                return { docs: all, forEach: function (fn) { all.forEach(fn); } };
+            });
+        }
         return Promise.all([
-            safe(s.query(s.collection(s.db, 'products'), s.orderBy('createdAt', 'desc'), s.limit(MAX_PRODUCTS))),
-            safe(s.query(s.collection(s.db, 'services'), s.orderBy('createdAt', 'desc'), s.limit(MAX_SERVICES))),
-            safe(s.query(s.collection(s.db, 'drivers'), s.orderBy('createdAt', 'desc'), s.limit(MAX_DRIVERS)))
+            /* KABLA: limit fupi za mara moja (products 100 / huduma 30 /
+               drivers 30) -- rekodi zaidi ya hizo hazikuonekana kwenye
+               discovery feed kamwe. SASA kurasa zote + legacy sweep. */
+            fetchAllOrdered('products', 1000), fetchAllOrdered('services', 1000), fetchAllOrdered('drivers', 1000),
+            fetchAllOrdered('products', 1000, true), fetchAllOrdered('services', 1000, true), fetchAllOrdered('drivers', 1000, true)
         ]).then(function (res) {
-            var cols = ['products', 'services', 'drivers'], rows = [];
+            var cols = ['products', 'services', 'drivers', 'products', 'services', 'drivers'], rows = [];
+            var seenRows = {};
             res.forEach(function (snap, i) {
                 if (!snap || typeof snap.forEach !== 'function') return;
                 snap.forEach(function (doc) {
                     var row = Object.assign({ id: doc.id, collectionName: cols[i] }, doc.data() || {});
-                    /* [PART 4 2026-11-24] huduma zilizosimamishwa/kuondolewa hazionekani kwenye gundua
-                       (bidhaa zilikuwa zinapewa kichujio hiki tayari mahali pengine). */
                     if (cols[i] === 'services' && window.skh && typeof window.skh.serviceEligible === 'function' && !window.skh.serviceEligible(row)) return;
+                    var _key = cols[i] + '/' + doc.id;
+                    if (seenRows[_key]) return;
+                    seenRows[_key] = 1;
                     rows.push(row);
                 });
             });
