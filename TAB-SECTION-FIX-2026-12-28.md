@@ -179,3 +179,20 @@ pull → push → `firebase deploy --only hosting`.
 **Uthibitisho (local dist :8080, browser mpya bila cache):** `tab_pill_immediate.mjs` — pill ilionekana `display:flex` wakati `tabLoading=true` (docs 40), screenshot `shot7_pill_immediate.png` inaonyesha "Inapakia bidhaa zaidi..." + spinner juu ya grid; baada ya settle pill imeficha (`display:none`), docs 60. Suites: alignment 57/57 (+1 mpya ya forcePill wiring), forensic 65/65, legacy-visibility 94/94, filter 67/67, listing 105/105, home-ads 45/45, Android 12/12 (assets synced).
 
 **Komiti:** `27befd0` (fix + test), `d3c91f4` (Android sync). Bado haijatumwa GitHub/deploy — mmiliki: `git pull <bundle> main` → push → `firebase deploy --only hosting`. Kwenye Netlify/production, badilisha mara moja (hard refresh) mara moja baada ya deploy.
+
+## Addendum 4 — 20 za juu kwanza + loading splash + posts zote kwenye UI (2026-12-28)
+
+**Ombi la mmiliki:** posts 20 ziwe juu kwanza kisha lazy-load iendelee mtumiaji anapovuta (balance ya idadi); loading state ionekane na icon ya splash — si nafasi tupu — ili mtumiaji asidhani hakuna bidhaa zaidi; na posts zote zilizokuwa zimekosekana zionekane mbele kwenye UI.
+
+**Marekebisho:**
+1. **Margin 1800px → 900px** (`60-lazy-feed.js`): awali ukurasa wa pili ulipakiwa kupitia prefetch mara tu Bidhaa inapofunguka (40 badala ya 20). Sasa posts 20 za juu ndizo za kwanza; mtumiaji anapovuta, ukurasa unaofuata wa 20 unapakuliwa akiwa bado na ~900px ya maudhui mbele; MutationObserver hufyatuka upya baada ya kila paint — mzunguko unaendelea hadi posts zote.
+2. **Loading splash mwisho wa grid** (`css/56-lazy-feed.css`): sentinel inapopakia inaonyesha block wazi (min-height 118px): spinner kubwa 44px inayozunguka na halo ya kijani inayopanuka (icon ya splash) + "Inapakia bidhaa zaidi…" kijani iliyokolea. Pill ya viewport inaendelea kubaki mtumiaji aliyeruka chini haraka. Spinner ya pill sasa pia inazunguka.
+3. **Encoding:** maandishi ya sentinel yalikuwa na mojibake `zaidiâ€¦` — imebadilishwa kuwa `\u2026` (`00-bootstrap.js`).
+
+**Uthibitisho wa browser (`tab_audit12.mjs` + `tab_audit12b.mjs`, dist :8080, viewport 420×900, 0 console errors):**
+- Bidhaa mwanzo: kadi **20/20** (docs=20, hasMore=true) — si 40 tena. Ukurasa wa juu: `shot8_initial20.png`.
+- Kuruka chini haraka wakati ukurasa unapakuliwa (mtandao ulipunguzwa kwa CDP throttle): sentinelLoading=true, spinner=44px ikiwa kwenye viewport, block height 123px, pill=flex — screenshot `shot8_loading_splash.png` inaonyesha splash + maandishi mwisho wa grid, si nafasi tupu. Baada ya settle: kadi 40, pill imeficha.
+- Scroll polepole hadi mwisho: Bidhaa **92/92 unique** (docs 101, hasMore=false, sentinel imeondolewa); Huduma **4/4**; Usafiri **9/9** — posts zote zinazostahili zinaonekana kwenye UI, hakuna dupes.
+- Suites: alignment 59/59 (+2 mpya za splash), forensic 65/65, legacy-visibility 94/94, filter 67/67, listing 105/105, home-ads 45/45, Android 12/12.
+
+**Komiti:** (tazama git log) fix + test, Android sync, ripoti hii. Bado haijatumwa GitHub/deploy — mmiliki: `git pull <bundle> main` → push → `firebase deploy --only hosting`.
