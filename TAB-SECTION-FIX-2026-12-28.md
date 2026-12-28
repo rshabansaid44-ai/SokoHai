@@ -101,3 +101,35 @@ Headless Chromium against the rebuilt `dist`, clicking the real bottom-nav tabs:
   awaiting explicit owner approval (unchanged from forensic delivery).
 - Bidhaa category/Zote first paint shows the first server page's eligible
   subset by design (20 docs/page); scrolling pages through all eligible rows.
+
+---
+
+## Addendum (same day, owner follow-up): cross-tab overlap (muingiliano) removed
+
+Owner reported residual overlap: content from the previous tab bleeding into
+the new tab. Measured on the fixed build (DOM audit per tab, incl. the
++0.4 s transition window):
+
+- Settled states were already strict (grid + rails contained only the open
+  tab's collection; Bidhaa scroll pagination reaches all 92 eligible).
+- During the transition, Home/Bidhaa rails (`slider1`) and `_visibleFeedItems`
+  still showed the previous tab's items on the new tab (e.g. 8 products
+  visible on Huduma at +0.4 s), and `loadMarketSearchSignals().then(...)` could
+  re-render the previous tab's items into the new tab's rails.
+
+Fixes: `skh.clearMarketplaceSections()` clears/hides rails;
+`updateApp`, `setServiceSection`, `setDeliverySection` and
+`selectAdvancedCategory` clear `_visibleFeedItems` + rails **before** loading
+the new feed; the signals callback refuses to render items whose collection
+does not match the currently open tab. Re-audit: transition states now show
+empty/hidden rails and empty visible-items; settled states unchanged.
+Tests: alignment suite 51/51 (5 new muingiliano wiring assertions); all other
+suites unchanged/green. Android assets re-synced (verifier 12/12).
+
+**Deployment note (important):** all fixes (forensic + tab/section +
+muingiliano) are committed locally (`bbeedc6` → addendum commits) and bundled,
+but production still serves the old build until the owner pulls, pushes and
+deploys. From an authenticated Windows clone at `c2eff2b`:
+`git pull .\sokohai-forensic.bundle main` → `git push newgithub main` →
+`firebase deploy --only hosting` (and rebuild the APK on a machine with the
+Android SDK via `node tools/release_android.mjs`).
