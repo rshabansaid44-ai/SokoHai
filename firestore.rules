@@ -694,11 +694,12 @@ service cloud.firestore {
       allow read: if signedIn();
       // [REPAIR 2026-10 M7] config writes must name their author; the server
       // (systemConfigAudit) copies every change into admin_audit_log.
-      allow create, update: if (isSuperAdmin() && (doc != 'config' || (request.resource.data.get('lastChangedBy', '') == request.auth.uid
+      // [PRICING 2026-12-29] system/pricing is server-only: written by adminPlan*/adminBoostConfigSet (audited, MFA).
+      allow create, update: if doc != 'pricing' && (isSuperAdmin() && (doc != 'config' || (request.resource.data.get('lastChangedBy', '') == request.auth.uid
           && request.resource.data.get('lastChangedVia', '') == 'browser'
           && (resource == null || request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastChangedAt'])))))
-        || (isAdmin() && !(doc in ['config','launch','promotion_packages']));
-      allow delete: if isSuperAdmin() && !(doc in ['config','launch','promotion_packages']);
+        || (isAdmin() && !(doc in ['config','launch','promotion_packages','pricing']));
+      allow delete: if isSuperAdmin() && !(doc in ['config','launch','promotion_packages','pricing']);
     }
 
     match /businesses/{businessId} {
@@ -1979,7 +1980,7 @@ service cloud.firestore {
         || resource.data.get('sellerId', '') == request.auth.uid);
       allow write: if false;
     }
-    match /payment_reviews/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /payment_reviews/{id} { allow read: if false; allow write: if false; } // [ADMIN-CONSOLE 2026-12-29] tightened: server-only (read via adminFinanceOverview)
     // [2026-10-31] Seller lifecycle audit (written by sellerLifecycleChange only).
     match /seller_lifecycle_log/{id} {
       allow read: if signedIn() && (isAdmin() || resource.data.get('uid', '') == request.auth.uid);
@@ -2807,6 +2808,10 @@ service cloud.firestore {
     match /finance_reconcile_reports/{id} { allow read: if isAdmin(); allow write: if false; }
     // [OD-11 2026-11-28] rate-limit counters: server only.
     match /rate_limits/{id} { allow read, write: if false; }
+
+    // [ADMIN-CONSOLE 2026-12-29] Server-only collections: every read/write goes through admin callables (Admin SDK bypasses rules).
+    match /coupons/{code} { allow read, write: if false; }
+    match /seller_violations/{id} { allow read, write: if false; }
 
     match /{document=**} { allow read, write: if false; }
   }

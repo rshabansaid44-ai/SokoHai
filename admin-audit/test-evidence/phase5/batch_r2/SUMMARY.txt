@@ -1,0 +1,20 @@
+test_phase3_security exit=0 PHASE 3 SECURITY: 34 passed, 0 failed
+test_repair_rules exit=0 Repair rules: 140 passed, 0 failed
+test_commerce_modes exit=0 COMMERCE MODES: 13 passed, 0 failed
+test_admin_agent_authority exit=0 ADMIN & AGENT AUTHORITY: 9 passed, 0 failed
+test_user_cards exit=0 USER CARDS + SYSTEM AUDIT: 19 passed, 0 failed
+test_upload_signing exit=0 UPLOAD SIGNING: 11 passed, 0 failed
+missing tools/test_admin_console.mjs
+test_admin_console_rules_emulator exit=0 ADMIN CONSOLE RULES (emulator, real tokens): 63 passed, 0 failed
+test_admin_mfa_real_tokens_emulator exit=0 MFA REAL-TOKEN GATE (emulator): 7 passed, 0 failed
+test_admin_pricing_delivery_emulator exit=0 RESULT pricing+delivery: 34 passed, 0 failed
+test_control_center_emulator exit=0 RESULT control center: 31 passed, 0 failed
+test_admin_control_center exit=0 ADMIN CONTROL CENTER UI: 24 passed, 0 failed
+test_admin_authz_matrix_emulator exit=0 ADMIN AUTHZ MATRIX (emulator): 14 passed, 0 failed
+missing tools/test_admin_activate_claims.mjs
+DONE
+test_admin_console_emulator exit=0 ADMIN CONSOLE (emulator, real tokens): 21 passed, 0 failed
+test_admin_role_permissions exit=0 
+test_dev_phone_mfa_guard exit=0 DEV PHONE MFA GUARD: 16 passed, 0 failed
+test_admin_activate_claims exit=1 
+DONE2

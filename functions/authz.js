@@ -49,8 +49,8 @@ function roleOf(x) {
     if (email && superEmails.includes(email)) return 'superAdmin';
     if (SCOPED_ADMIN_ROLES.has(t.role)) return t.role;
     if (t.role === 'support') return 'customerSupportAdmin';
+    // [CONTROL-PLANE 2026-12-29] ADMIN_EMAILS never grant Super Admin, even when SUPER_ADMIN_EMAILS is empty.
     const adminEmails = emailsFrom('ADMIN_EMAILS');
-    if (!superEmails.length && email && adminEmails.includes(email)) return 'superAdmin';
     if (t.admin === true || t.role === 'admin' || (email && adminEmails.includes(email))) return 'admin';
     return '';
 }

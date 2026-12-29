@@ -3169,6 +3169,9 @@ exports.deliveryAccept = onCall({ region: REGION }, async (req) => {
         if (RIDE_OPEN_STATES.indexOf(st) === -1) {
             throw new HttpsError('failed-precondition', 'Safari hii haiko wazi kukubaliwa (status: ' + (st || 'haijulikani') + ').');
         }
+        if (rd.adminHold && rd.adminHold.active === true) { // [DELIVERY-ADMIN] admin hold blocks acceptance
+            throw new HttpsError('failed-precondition', 'Safari hii imezuiliwa na Admin kwa sasa. Jaribu tena baadaye.');
+        }
         if (rd.driverId && rd.driverId !== auth.uid) {
             throw new HttpsError('failed-precondition', 'Safari tayari imekabidhiwa kwa dereva mwingine.');
         }
@@ -3284,6 +3287,9 @@ exports.deliveryOfferAccept = onCall({ region: REGION }, async (req) => {
         }
         if (RIDE_OPEN_STATES.indexOf(String(rd.status || '')) === -1) {
             throw new HttpsError('failed-precondition', 'Safari hii haiko wazi kukubaliwa (status: ' + (rd.status || 'haijulikani') + ').');
+        }
+        if (rd.adminHold && rd.adminHold.active === true && offer.status !== 'accepted') { // [DELIVERY-ADMIN] admin hold
+            throw new HttpsError('failed-precondition', 'Safari hii imezuiliwa na Admin kwa sasa. Jaribu tena baadaye.');
         }
 
         // Chota ofa zote za safari na utumie state machine ya routing.
@@ -4490,6 +4496,18 @@ exports.adminWhoAmI = adminAuthority.adminWhoAmI;
 exports.adminActivateMyClaims = adminAuthority.adminActivateMyClaims; // [ADMIN 2026-12-11] env-granted role -> claims (audited)
 exports.adminSetEscrowPolicy = adminAuthority.adminSetEscrowPolicy;
 exports.adminUserRole = adminAuthority.adminUserRole; // [ADMIN 2026-12-24] roles console read (superAdmin+MFA)
+// [ADMIN-CONSOLE 2026-12-29] Central admin console modules (server-authoritative; see admin-console.js)
+const adminConsole = require('./admin-console');
+// [PRICING + DELIVERY-ADMIN 2026-12-29] new admin modules (see admin-pricing.js / admin-delivery.js)
+const adminPricing = require('./admin-pricing');
+const adminDelivery = require('./admin-delivery');
+['pricingPublicConfig','adminPricingGet','adminPlanUpsert','adminPlanSetActive','adminBoostConfigSet'].forEach(n => { exports[n] = adminPricing[n]; });
+['adminDeliveryDetail','adminDeliveryHold','adminDeliveryPreferDriver'].forEach(n => { exports[n] = adminDelivery[n]; });
+['adminStaffList','adminStaffActivity','adminRolesMatrix','adminUserSearch','adminUserProfile',
+ 'adminSellerProfile','adminSellerListings','adminSellerViolationAdd','adminReportsQueue','adminReportResolve',
+ 'adminCategoriesCount','adminFinanceOverview','adminCouponCreate','adminCouponList','adminCouponSetActive','couponPreview',
+ 'adminSubscriptionPlans','adminDeliveryOverview','adminDeliveryList','adminFeatureFlagsGet','adminFeatureFlagSet',
+ 'adminSystemHealth','adminAnalyticsOverview'].forEach(n => { exports[n] = adminConsole[n]; });
 // [REPAIR 2026-10 C4] Public user cards: other people are read from userCards,
 // never from users/{id} (which now holds private data only for its owner).
 const userCards = require('./user-cards');
@@ -5046,7 +5064,7 @@ exports.entitlementGrant = onCall({ region: REGION }, async (req) => {
         if (String(it.userId || '') !== auth.uid && String(it.managedByAgentUid || '') !== auth.uid) throw new HttpsError('permission-denied', 'Unaweza ku-boost tangazo lako tu.');
         const views = Math.min(1000000, Math.max(100, parseInt(d.targetViews, 10) || 1000));
         const days = Math.min(90, Math.max(1, parseInt(d.boostDays, 10) || (col === 'products' ? 3 : 7)));
-        const price = boostPrice(col, views, days);
+        const price = boostPrice(col, views, days, await require('./admin-pricing').boostBase(col));
         if (await paymentGate('boost')) {
             if (!tid) throw new HttpsError('failed-precondition', 'Boost inahitaji malipo ya PesaPal (orderTrackingId).');
             await consumePesaPal(tid, auth.uid, price, 'boost_' + col + '_' + id + '_' + safeKey(tid));
@@ -5057,14 +5075,18 @@ exports.entitlementGrant = onCall({ region: REGION }, async (req) => {
     }
     if (kind === 'subscription') {
         const title = String(d.title || '').toUpperCase();
-        const price = SUBSCRIPTION_PRICES[title];
+        // [PRICING] plan comes from system/pricing (defaults = SUBSCRIPTION_PRICES); inactive/invalid plans are refused.
+        const planCfg = await require('./admin-pricing').planFor(title);
+        if (!planCfg || planCfg.source === 'invalid_config') throw new HttpsError('invalid-argument', 'Kifurushi hakijulikani.');
+        if (!planCfg.active) throw new HttpsError('failed-precondition', 'Kifurushi hiki hakipatikani kwa sasa.');
+        const price = planCfg.price;
         if (!price) throw new HttpsError('invalid-argument', 'Kifurushi hakijulikani.');
         if (await paymentGate('subscription')) {
             if (!tid) throw new HttpsError('failed-precondition', 'Kifurushi kinahitaji malipo ya PesaPal.');
             await consumePesaPal(tid, auth.uid, price, 'sub_' + auth.uid + '_' + safeKey(tid));
         }
         const until = new Date(now.getTime());
-        if (title.indexOf('YEAR') !== -1) until.setFullYear(until.getFullYear() + 1); else until.setMonth(until.getMonth() + 1);
+        if (planCfg.period === 'year') until.setFullYear(until.getFullYear() + 1); else until.setMonth(until.getMonth() + 1);
         const u = await userDocFor(auth.uid);
         if (!u) throw new HttpsError('not-found', 'Akaunti haipatikani.');
         await db.doc('users/' + u.id).update({ isSubscribed: true, subscriptionType: title, subscriptionValidUntil: until.toISOString(), subStatus: 'Active', subscriptionPaidRef: tid || null });
@@ -5107,3 +5129,7 @@ require('./errors').labelCallables(exports);
 // [SOKOHURU 2026-11-21] Launch scope: money-moving features answer FEATURE_DISABLED on the server while
 // system/launch (or SKH_LAUNCH_SCOPE=sokohuru) keeps them off. Original handlers run unchanged when on.
 require('./launch-gates').applyLaunchGates(exports);
+// [CONTROL-PLANE 2026-12-29] Maintenance / lockdown / module-suspension gate on EVERY callable (after launch gates).
+const controlPlane = require('./control-plane');
+require('./control-plane').applyControlGates(exports);
+['ccOverview','ccModuleSet','ccOverlaySet','ccRecoveryPlan'].forEach(n => { exports[n] = controlPlane[n]; });

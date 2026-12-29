@@ -1097,8 +1097,11 @@
      "arrayConfig": "CONTAINS"
     }
    ]
-  }
- ],
+  },
+    {"collectionGroup": "seller_violations", "queryScope": "COLLECTION", "fields": [{"fieldPath": "sellerUid", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]},
+    {"collectionGroup": "payment_reviews", "queryScope": "COLLECTION", "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]},
+    {"collectionGroup": "coupons", "queryScope": "COLLECTION", "fields": [{"fieldPath": "active", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]}
+  ],
  "fieldOverrides": [
   {
    "collectionGroup": "adDeliveryEvents",

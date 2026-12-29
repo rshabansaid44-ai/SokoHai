@@ -78,14 +78,14 @@ await test('suspending the agent stops agent tools; reason required', async () =
 
 console.log('\n[Admin roles & accounts]');
 await test('only a super admin with MFA grants roles; scoped finance role stays least-privileged and attempts are audited', async () => {
-  const byOps = await call('adminSetRole', withMfa(OPS), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya' });
+  const byOps = await call('adminSetRole', withMfa(OPS), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya', confirm: 'victim' });
   assert(!byOps.ok && byOps.code === 'permission-denied', 'ordinary admin cannot grant roles');
-  const noMfa = await call('adminSetRole', OWNER, { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya' });
+  const noMfa = await call('adminSetRole', OWNER, { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya', confirm: 'victim' });
   assert(!noMfa.ok && noMfa.code === 'failed-precondition', 'role assignment requires an MFA-authenticated token');
-  const r = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya wa operesheni' });
+  const r = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya wa operesheni', confirm: 'victim' });
   assert(r.ok, r.message); eq((await admin.auth().getUser('victim')).customClaims.admin, true, 'claim set');
-  assert((await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'none', reason: 'Ameondoka kazini' })).ok, 'revoke');
-  const financeGrant = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'financeAdmin', reason: 'Majukumu ya fedha pekee' });
+  assert((await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'none', reason: 'Ameondoka kazini', confirm: 'victim' })).ok, 'revoke');
+  const financeGrant = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'financeAdmin', reason: 'Majukumu ya fedha pekee', confirm: 'victim' });
   assert(financeGrant.ok, financeGrant.message);
   const financeClaims = (await admin.auth().getUser('victim')).customClaims || {};
   eq(financeClaims.role, 'financeAdmin', 'scoped role claim'); eq(financeClaims.admin, undefined, 'scoped role has no broad admin claim');

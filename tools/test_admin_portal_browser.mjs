@@ -22,9 +22,16 @@ const uUser = await signUp(E('user')), uAdmin = await signUp(E('admin')), uSuppo
 await Promise.all([uUser, uAdmin, uSupport].map(uid => admin.auth().updateUser(uid, { emailVerified: true })));
 await admin.auth().setCustomUserClaims(uAdmin, { admin: true, role: 'admin' });
 await admin.auth().setCustomUserClaims(uSupport, { role: 'support' });
+// [ADMIN-CONSOLE 2026-12-29] super admin (phone MFA) + a seeded open listing report for the moderation test
+const uSuper = await signUp(E('super')); await admin.auth().updateUser(uSuper, { emailVerified: true });
+await admin.auth().setCustomUserClaims(uSuper, { admin: true, superAdmin: true, role: 'superAdmin' });
+await db.doc('users/' + uAdmin).set({ uid: uAdmin, email: E('admin'), displayName: 'Muuzaji wa Portal ' + T, createdAt: new Date().toISOString() }, { merge: true });
+await db.doc('listing_reports/apR' + T).set({ status: 'open', reason: 'Bidhaa ya uongo ' + T, productId: 'apP' + T, reportedBy: uUser, createdAt: new Date().toISOString() });
 await db.doc('orders/apO' + T).set({ buyerId: uUser, sellerId: uAdmin, itemTitle: 'Oda ya Portal ' + T, amount: 12000, status: 'completed', createdAt: new Date().toISOString() });
 await db.doc('support_requests/SR-AP' + T.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)).set({ reference: 'SR-AP' + T.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8), uid: uUser, category: 'technical', subject: 'Portal ' + T, description: 'Ombi la majaribio la portal ya utawala.', relatedRef: '', status: 'open', createdAt: new Date().toISOString(), appVersion: '', page: '/' });
 
+const mfaCfg = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v2/projects/demo-sokohai/config?updateMask=mfa.state,mfa.enabledProviders`, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' }, body: JSON.stringify({ mfa: { state: 'ENABLED', enabledProviders: ['PHONE_SMS'] } }) });
+assert.equal(mfaCfg.status, 200, 'emulator phone MFA config enabled (dev only)');
 const b = await chromium.launch();
 async function page(w) {
   const ctx = await b.newContext({ viewport: { width: w, height: 800 } });
@@ -50,7 +57,47 @@ function authenticatorCode(secret) {
   const binary = ((digest[offset] & 127) << 24) | ((digest[offset + 1] & 255) << 16) | ((digest[offset + 2] & 255) << 8) | (digest[offset + 3] & 255);
   return String(binary % 1000000).padStart(6, '0');
 }
+// [ADMIN-CONSOLE 2026-12-29] Emulator-only phone MFA login (dev guard: localhost + emulator + demo-*). Production stays TOTP-only.
+const PHONES = new Map();
+async function emulatorSmsCode(phone) {
+  const r = await (await fetch(`http://${AUTH}/emulator/v1/projects/demo-sokohai/verificationCodes`)).json();
+  const hit = (r.verificationCodes || []).filter(c => c.phoneNumber === phone).pop();
+  assert.ok(hit, `emulator SMS code available for ${phone}`);
+  return hit.code;
+}
+async function loginPhone(p, who) {
+  try { return await loginPhoneInner(p, who); }
+  catch (e) {
+    const st = await p.evaluate(() => ({ login: (document.getElementById('apLogin') || {}).innerText, msg: (document.getElementById('apLoginMsg') || {}).textContent, mfa: (document.getElementById('apMfaCard') || {}).innerHTML && document.getElementById('apMfaCard').innerText, user: !!(window.skh && window.skh.auth && window.skh.auth.currentUser), mfaEnrolled: window.skh && window.skh.auth && window.skh.auth.currentUser && window.skh.auth.currentUser.multiFactor && window.skh.auth.currentUser.multiFactor.enrolledFactors.length })).catch(() => ({}));
+    console.log('  DEBUG loginPhone(' + who + ') state: ' + JSON.stringify(st).slice(0, 900));
+    await p.screenshot({ path: 'admin-audit/test-evidence/debug-login-' + who + '.png' }).catch(() => {});
+    throw e;
+  }
+}
+async function loginPhoneInner(p, who) {
+  await p.fill('#apEmail', E(who)); await p.fill('#apPass', PW); await p.click('#apSignIn');
+  await p.waitForFunction(() => !document.getElementById('apBoot').offsetParent && (!document.getElementById('apApp').hidden || document.getElementById('apMfaCard') || document.getElementById('apLoginMsg').textContent), null, { timeout: 20000 });
+  if (await p.isVisible('#apApp')) return;
+  if ((await p.textContent('#apLoginMsg')).trim()) return; // refused account (e.g. ordinary user): message shown, no MFA
+  if (!PHONES.has(who)) {
+    // first sign-in after MFA is required: enrol the emulator phone, then sign in again with it
+    const phone = '+2557' + String(10000000 + Math.floor(Math.random() * 89999999));
+    PHONES.set(who, phone);
+    await p.waitForSelector('#apMfaPhoneForm', { timeout: 20000 });
+    await p.fill('#apMfaPhone', phone); await p.click('#apMfaPhoneForm button');
+    await p.waitForSelector('#apMfaCodeForm:not([hidden])', { timeout: 20000 });
+    await p.fill('#apMfaCode', await emulatorSmsCode(phone)); await p.click('#apMfaCodeForm button');
+    await p.waitForSelector('#apLoginForm:not([hidden])', { timeout: 20000 });
+    await p.fill('#apEmail', E(who)); await p.fill('#apPass', PW); await p.click('#apSignIn');
+  }
+  await p.waitForSelector('#apMfaCodeForm:not([hidden])', { timeout: 20000 });
+  await p.fill('#apMfaCode', await emulatorSmsCode(PHONES.get(who))); await p.click('#apMfaCodeForm button');
+  await p.waitForSelector('#apApp:not([hidden])', { timeout: 20000 });
+}
 async function login(p, who) {
+  return loginPhone(p, who);
+}
+async function loginTotpLegacy(p, who) {
   for (let attempt = 0; attempt < 3; attempt++) {
     await p.fill('#apEmail', E(who)); await p.fill('#apPass', PW); await p.click('#apSignIn');
     await p.waitForFunction(() => !document.getElementById('apBoot').offsetParent && (!document.getElementById('apApp').hidden || document.getElementById('apMfaCard') || document.getElementById('apLoginMsg').textContent), null, { timeout: 20000 });
@@ -125,9 +172,118 @@ async function login(p, who) {
   ok(denied, 'security rules refuse support staff reading orders directly (not only hidden in the UI)');
   const canRead = await p.evaluate(async () => { const s = await window.skh.getDocs(window.skh.query(window.skh.collection(window.skh.db, 'support_requests'), window.skh.limit(20))); return s.size > 0; });
   ok(canRead, 'security rules let support staff read support requests');
-  ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), '360px: no horizontal overflow; navigation in a slide-in menu');
+  const overflow = await p.evaluate(() => { const W = window.innerWidth; const out = []; for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(); if (r.width && r.right > W + 1 && getComputedStyle(el).position !== 'fixed') out.push((el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '')) + ' right=' + Math.round(r.right)); } return { sw: document.documentElement.scrollWidth, W, out: out.slice(0, 6) }; });
+  if (!(overflow.sw <= overflow.W + 1)) console.log('  DEBUG 360px overflow: ' + JSON.stringify(overflow));
+  ok(overflow.sw <= overflow.W + 1, '360px: no horizontal overflow; navigation in a slide-in menu');
+  { const navSup = await p.textContent('#apNav'); ok(!navSup.includes('Swichi za vipengele') && !navSup.includes('Usimamizi wa wafanyakazi') && !navSup.includes('Afya ya mfumo') && !navSup.includes('Takwimu (za moja kwa moja)') && !navSup.includes('Kituo kikuu cha udhibiti'), 'support does not see super-only console modules in navigation'); }
   await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/admin-portal-360.png' });
   ok(!errs.length, 'no JavaScript errors (support, 360px) ' + errs.slice(0, 2).join(' | '));
+  await ctx.close(); }
+
+// [ADMIN-CONSOLE 2026-12-29] Admin console modules: real data, detail views, confirmed actions, super-only gating.
+{ const { ctx, p, errs } = await page(1366);
+  await login(p, 'super'); await p.waitForSelector('#apApp:not([hidden])', { timeout: 20000 });
+  const navS = await p.textContent('#apNav');
+  ok(['Usimamizi wa watumiaji', 'Usimamizi wa wafanyakazi', 'Swichi za vipengele', 'Afya ya mfumo', 'Takwimu (za moja kwa moja)', 'Kodi na punguzo'].every(t => navS.includes(t)), 'super admin sees the admin console modules in navigation');
+  await p.evaluate(() => window.skhAdminPortal.open('cstaff'));
+  await p.waitForSelector('.cm-body .cm-table, .cm-body .cm-error', { timeout: 20000 });
+  { const bt = await p.textContent('.cm-body'); if (!bt.includes(E('super'))) console.log('  DEBUG staff body: ' + bt.slice(0, 500)); ok(bt.includes(E('super')), 'staff: real staff accounts from Firebase Auth claims (super admin listed)'); } await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/console-staff.png' });
+  await p.evaluate(() => window.skhAdminPortal.open('cflags'));
+  await p.waitForSelector('.cm-body .cm-table, .cm-body .cm-error', { timeout: 20000 });
+  ok((await p.textContent('.cm-body')).includes('escrow'), 'feature flags: every gated feature listed from the server'); await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/console-flags.png' });
+  // [CONTROL-PLANE 2026-12-29] Global Control Center: one dashboard, server-checked actions with typed confirmation.
+  await p.evaluate(() => window.skhAdminPortal.open('ccenter'));
+  await p.waitForSelector('.cc-modules table tbody tr', { timeout: 20000 });
+  const ccRows = await p.locator('.cc-modules tbody tr').count();
+  ok(ccRows === 14, 'control center: all 14 modules listed from the server (' + ccRows + ')');
+  ok((await p.textContent('.cc-modules')).includes('Emergency Lockdown and Recovery') && (await p.textContent('.cc-modules')).includes('Security and Audit Control'), 'control center: overlays and read-only audit module shown with their dependency');
+  await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/control-center.png' });
+  // suspend coupons: wrong typed text is refused, correct text + reason applies, resume restores
+  const covRow = p.locator('.cc-modules tbody tr', { hasText: 'Coupons and Promotions Control' }).first();
+  await covRow.locator('button', { hasText: 'Simamisha kwa muda' }).click();
+  await p.waitForSelector('.cc-typed', { timeout: 10000 });
+  await p.fill('.cc-typed', 'nope'); await p.fill('.cm-confirm textarea', 'Majaribio ya kusimamisha moduli ya kuponi');
+  await p.click('.cm-confirm .cm-go');
+  ok((await p.textContent('.cm-confirm .ap-msg')).includes('coupons'), 'control center: wrong typed confirmation is refused in the panel');
+  await p.fill('.cc-typed', 'coupons'); await p.click('.cm-confirm .cm-go');
+  await p.waitForFunction(() => !document.querySelector('.cm-confirm'), null, { timeout: 15000 });
+  await p.waitForFunction(() => { const r = [...document.querySelectorAll('.cc-modules tbody tr')].find(x => x.textContent.includes('Coupons and Promotions Control')); return r && r.querySelector('.cc-state').textContent === 'suspended'; }, null, { timeout: 15000 });
+  ok(true, 'control center: coupons module suspended on the server and shown as suspended');
+  const covRow2 = p.locator('.cc-modules tbody tr', { hasText: 'Coupons and Promotions Control' }).first();
+  await covRow2.locator('button', { hasText: 'Rejesha' }).click();
+  await p.waitForSelector('.cc-typed', { timeout: 10000 });
+  await p.fill('.cc-typed', 'coupons'); await p.fill('.cm-confirm textarea', 'Kurejesha moduli ya kuponi baada ya majaribio');
+  await p.click('.cm-confirm .cm-go');
+  await p.waitForFunction(() => !document.querySelector('.cm-confirm'), null, { timeout: 15000 });
+  await p.waitForFunction(() => { const r = [...document.querySelectorAll('.cc-modules tbody tr')].find(x => x.textContent.includes('Coupons and Promotions Control')); return r && r.querySelector('.cc-state').textContent === 'on'; }, null, { timeout: 15000 });
+  ok(true, 'control center: resume restores the coupons module (state on)');
+  // maintenance: typed MAINTENANCE ON with a message, then OFF. Starts from a known OFF state (a previous run may have left it on).
+  const ovState = () => p.evaluate(() => /ACTIVE|IMEWASHWA/.test(document.querySelector('.cc-overlays .cc-ov-row .cc-ov-state').textContent));
+  if (await ovState()) {
+    await p.locator('.cc-overlays .cc-ov-row').first().locator('button', { hasText: 'Zima' }).click();
+    await p.waitForSelector('.cc-typed', { timeout: 10000 });
+    await p.fill('.cc-typed', 'MAINTENANCE OFF'); await p.fill('.cm-confirm textarea', 'Kuweka hali safi kabla ya jaribio');
+    await p.click('.cm-confirm .cm-go');
+    await p.waitForFunction(() => !/ACTIVE|IMEWASHWA/.test(document.querySelector('.cc-overlays .cc-ov-row .cc-ov-state').textContent), null, { timeout: 15000 });
+  }
+  await p.locator('.cc-overlays .cc-ov-row').first().locator('button', { hasText: 'Washa' }).click();
+  await p.waitForSelector('.cc-typed', { timeout: 10000 });
+  await p.fill('.cc-typed', 'MAINTENANCE ON'); await p.fill('.cc-msg', 'Matengenezo ya majaribio'); await p.fill('.cm-confirm textarea', 'Majaribio ya hali ya matengenezo kwenye dashibodi');
+  await p.click('.cm-confirm .cm-go');
+  await p.waitForFunction(() => /ACTIVE|IMEWASHWA/.test(document.querySelector('.cc-overlays .cc-ov-row .cc-ov-state').textContent), null, { timeout: 15000 });
+  ok(true, 'control center: maintenance mode switched on with typed confirmation and reason');
+  await p.locator('.cc-overlays .cc-ov-row').first().locator('button', { hasText: 'Zima' }).click();
+  await p.waitForSelector('.cc-typed', { timeout: 10000 });
+  await p.fill('.cc-typed', 'MAINTENANCE OFF'); await p.fill('.cm-confirm textarea', 'Matengenezo yamekamilika, mfumo unarudi kawaida');
+  await p.click('.cm-confirm .cm-go');
+  await p.waitForFunction(() => !/ACTIVE|IMEWASHWA/.test(document.querySelector('.cc-overlays .cc-ov-row .cc-ov-state').textContent), null, { timeout: 15000 });
+  ok(true, 'control center: maintenance mode released (recovery)');
+  await p.waitForFunction(() => [...document.querySelectorAll('.cc-recent tr')].some(x => x.textContent.includes('CC_MODULE_SET')), null, { timeout: 15000 });
+  ok(true, 'control center: recent control actions show the audited changes');
+  await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/control-center-after.png' });
+  await p.evaluate(() => window.skhAdminPortal.open('chealth'));
+  await p.waitForSelector('.cm-body .cm-kv', { timeout: 20000 });
+  ok((await p.textContent('.cm-body')).includes('ok'), 'system health: live Firestore status and switches'); await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/console-health.png' });
+  await p.evaluate(() => window.skhAdminPortal.open('canalytics'));
+  await p.waitForSelector('.cm-body .cm-kv', { timeout: 20000 });
+  ok((await p.textContent('.cm-body')).includes('Firestore count'), 'analytics: live counts (Firestore aggregation), labelled as such'); await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/console-analytics.png' });
+  await p.evaluate(() => window.skhAdminPortal.open('cmod'));
+  await p.waitForSelector('.cm-body .cm-table', { timeout: 20000 });
+  ok((await p.textContent('.cm-body')).includes('Bidhaa ya uongo ' + T), 'moderation: real open listing report listed'); await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/console-moderation.png' });
+  const row = p.locator('.cm-body tr', { hasText: 'Bidhaa ya uongo ' + T }).first();
+  await row.locator('button').first().click();
+  await p.locator('.cm-decide .cm-res').first().click();
+  await p.waitForSelector('.cm-confirm textarea', { timeout: 10000 });
+  await p.click('.cm-confirm .cm-go'); // no reason yet: must refuse
+  ok((await p.textContent('.cm-confirm .ap-msg')).length > 0, 'moderation: a resolve without a reason is refused in the confirmation panel');
+  await p.fill('.cm-confirm textarea', 'Bidhaa imethibitishwa kuwa sahihi kwa ukaguzi');
+  await p.click('.cm-confirm .cm-go');
+  await p.waitForFunction(() => !document.querySelector('.cm-confirm'), null, { timeout: 15000 });
+  await p.waitForTimeout(800);
+  ok(!(await p.textContent('.cm-body')).includes('Bidhaa ya uongo ' + T), 'moderation: the resolved report leaves the open queue (server wrote the decision)');
+  await p.evaluate(() => window.skhAdminPortal.open('ccoupons'));
+  await p.waitForSelector('.cm-create', { timeout: 20000 });
+  const CC = 'CM' + T.slice(-7).toUpperCase();
+  await p.fill('.cm-create input[name="code"]', CC); await p.selectOption('.cm-create select[name="type"]', 'percent');
+  await p.fill('.cm-create input[name="value"]', '10'); await p.fill('.cm-create input[name="expiresAt"]', '2031-06-01T10:00');
+  await p.fill('.cm-create textarea[name="reason"]', 'kampeni ya majaribio ya dashibodi');
+  await p.click('.cm-create button[type="submit"]');
+  await p.waitForSelector('.cm-create .cm-confirm', { timeout: 10000 });
+  await p.fill('.cm-create .cm-confirm textarea', 'kampeni ya majaribio ya dashibodi');
+  await p.click('.cm-create .cm-confirm .cm-go');
+  await p.waitForFunction(c => (document.querySelector('.cm-list') || {}).textContent.includes(c), CC, { timeout: 20000 });
+  ok(true, 'coupons: created through the confirmed form and shown in the real coupon list (' + CC + ')');
+  await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/admin-console-coupons.png' });
+  await p.evaluate(() => window.skhAdminPortal.open('csellers'));
+  await p.waitForSelector('.cm-search input[name="uid"]', { timeout: 10000 });
+  await p.fill('.cm-search input[name="uid"]', uAdmin); await p.click('.cm-search button');
+  await p.waitForSelector('.cm-detail .cm-kv, .cm-detail .cm-error', { timeout: 20000 }).catch(() => {}); console.log('  DEBUG sellers detail: ' + (await p.textContent('.cm-detail')).slice(0, 400));
+  await p.waitForSelector('.cm-detail .cm-kv', { timeout: 5000 });
+  ok((await p.textContent('.cm-detail')).includes(uAdmin), 'sellers: profile loaded from real products, orders and violations'); await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/console-sellers.png' });
+  await p.evaluate(() => window.skhAdminPortal.open('cdelivery'));
+  await p.waitForSelector('.cm-body .cm-kv, .cm-body .cm-error', { timeout: 20000 });
+  ok(!(await p.textContent('.cm-body')).includes('Hali ya delivery haijulikani'), 'delivery: overview loads from ride_requests');
+  ok(!errs.length, 'no JavaScript errors (super console) ' + errs.slice(0, 2).join(' | '));
   await ctx.close(); }
 await b.close();
 console.log(`\nADMIN PORTAL (browser + emulator): ${n} passed, 0 failed`);

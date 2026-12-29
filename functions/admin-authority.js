@@ -292,8 +292,35 @@ const adminSetRole = onCall({ region: REGION }, async (req) => {
         await recordDenied(req, 'ROLE_SELF_REMOVAL_DENIED', { kind: 'user', uid }, 'roles.manage');
         throw new HttpsError('failed-precondition', 'Huwezi kujiondolea cheo mwenyewe.');
     }
+    if (uid === req.auth.uid && role !== 'superAdmin') {
+        // [CONTROL-PLANE 2026-12-29] the Super Admin cannot change their own role (no self-demotion, no lock-out)
+        await recordDenied(req, 'ROLE_SELF_CHANGE_DENIED', { kind: 'user', uid }, 'roles.manage');
+        throw new HttpsError('failed-precondition', 'Huwezi kubadilisha cheo chako mwenyewe.');
+    }
+    if (String(d.confirm || '').trim() !== uid) {
+        // [CONTROL-PLANE] typed confirmation: the UID of the account whose authority changes must be typed again
+        throw new HttpsError('invalid-argument', 'Uthibitisho haujakamilika: andika UID ya mlengwa kwenye confirm.');
+    }
     let target;
     try { target = await admin.auth().getUser(uid); } catch (e) { throw new HttpsError('not-found', 'Akaunti ya Auth haipatikani.'); }
+    const beforeRole = (target.customClaims && (target.customClaims.role || (target.customClaims.superAdmin ? 'superAdmin' : null))) || null;
+    if (beforeRole === 'superAdmin' && role !== 'superAdmin') {
+        // [CONTROL-PLANE] authority of a Super Admin is removed only when another Super Admin remains
+        if (emailsFrom('SUPER_ADMIN_EMAILS').indexOf(String(target.email || '').toLowerCase()) !== -1) {
+            await recordDenied(req, 'ROLE_SUPER_CONFIG_DENIED', { kind: 'user', uid }, 'superAdmin');
+            throw new HttpsError('failed-precondition', 'Super Admin wa usanidi wa server (SUPER_ADMIN_EMAILS) hawezi kuondolewa hapa.');
+        }
+        let superCount = 0, pageToken;
+        for (let page = 0; page < 10; page++) {
+            const r = await admin.auth().listUsers(1000, pageToken);
+            r.users.forEach(u => { const c = u.customClaims || {}; if (c.superAdmin === true || c.role === 'superAdmin') superCount++; });
+            pageToken = r.pageToken; if (!pageToken) break;
+        }
+        if (superCount <= 1) {
+            await recordDenied(req, 'ROLE_LAST_SUPER_ADMIN_DENIED', { kind: 'user', uid }, 'superAdmin');
+            throw new HttpsError('failed-precondition', 'Huwezi kumwondoa Super Admin wa mwisho.');
+        }
+    }
     if (role !== 'none' && target.emailVerified !== true) {
         await recordDenied(req, 'ROLE_UNVERIFIED_ACCOUNT_DENIED', { kind: 'user', uid }, 'verified-email');
         throw new HttpsError('failed-precondition', 'Email ya akaunti hii haijathibitishwa. Admin lazima awe na email iliyothibitishwa.');
@@ -304,7 +331,7 @@ const adminSetRole = onCall({ region: REGION }, async (req) => {
         role: role === 'none' ? null : role
     });
     await admin.auth().revokeRefreshTokens(uid); // the new role applies at next sign-in
-    await writeAudit(req, 'ROLE_SET', { kind: 'user', uid, email: target.email || null }, { role, reason });
+    await writeAudit(req, 'ROLE_SET', { kind: 'user', uid, email: target.email || null }, { role, reason, before: beforeRole, after: role === 'none' ? null : role });
     await securityEvent('ROLE_CHANGED', { uid, role, by: req.auth.uid });
     return { ok: true, claims };
 });
@@ -594,5 +621,5 @@ module.exports = {
     adminApproveAgent, adminRejectAgent, adminSetAgentStatus, adminSetEscrowPolicy,
     adminSetAccountStatus, adminSetRole, adminSetVerification, adminModerateListing,
     adminAuditQuery, adminWhoAmI, adminSetTrustBadge, adminActivateMyClaims, adminUserRole,
-    _internal: { trustTransition, TRUST_BADGES, isAdmin, isSuperAdmin, writeAudit, auditEntry, securityEvent, userDocFor, requireReason, requireMfa, feeRequiredFor }
+    _internal: { trustTransition, TRUST_BADGES, isAdmin, isSuperAdmin, writeAudit, auditEntry, securityEvent, userDocFor, requireReason, requireMfa, feeRequiredFor, requirePermission, requireAdmin, requireSuperAdmin }
 };

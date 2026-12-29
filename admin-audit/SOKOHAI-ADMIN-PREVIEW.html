@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>SokoHai — Central Super Admin Portal (PREVIEW)</title>
+<style>
+/* ============================================================
+   SokoHai Central Super Admin Portal — PREVIEW BUILD
+   Self-contained: no external CSS/JS/fonts/images.
+   Sample data only. Not connected to production.
+   ============================================================ */
+:root{
+  --bg:#f3f7f6; --panel:#ffffff; --panel-2:#f8fbfa; --ink:#0f2a3d; --muted:#5b6b7a;
+  --line:#dde7ee; --line-2:#eef3f6; --green:#18A982; --green-d:#12946f; --green-soft:#e7f8f1;
+  --blue:#1268a8; --gold:#b45309; --gold-soft:#fef3c7; --red:#b91c1c; --red-soft:#fee2e2;
+  --violet:#6d28d9; --violet-soft:#ede9fe; --shadow:0 10px 30px rgba(15,42,61,.08);
+  --radius:16px; --nav-w:258px; --top-h:62px;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:400 14.5px/1.5 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit}
+a{color:var(--blue)}
+h1,h2,h3,h4{margin:0}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;background:#eef4f2;border-radius:6px;padding:1px 5px}
+
+/* ---------- layout ---------- */
+.app{display:flex;min-height:100vh}
+.sidebar{width:var(--nav-w);background:#0c2233;color:#dbe7ef;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;flex:0 0 var(--nav-w);z-index:20}
+.brand{display:flex;align-items:center;gap:10px;padding:16px 16px 12px;border-bottom:1px solid rgba(255,255,255,.08)}
+.brand .logo{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#18A982,#0d6b52);display:grid;place-items:center;color:#fff;font-weight:900;font-size:17px}
+.brand b{display:block;color:#fff;font-size:15px;letter-spacing:.2px}
+.brand small{display:block;color:#8fb0c2;font-size:11px}
+.rolebox{padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.08)}
+.rolebox label{display:block;font-size:11px;color:#8fb0c2;margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
+.rolebox select{width:100%;background:#12314a;color:#eaf4f1;border:1px solid #24506f;border-radius:10px;padding:8px 10px;font-weight:600}
+.nav{overflow-y:auto;padding:10px 10px 20px;flex:1}
+.nav-g{margin-bottom:14px}
+.nav-g>span{display:block;font-size:10.5px;font-weight:800;color:#7fa3b8;padding:6px 10px;letter-spacing:.06em;text-transform:uppercase}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;min-height:38px;border:0;background:none;color:#c6d9e4;border-radius:10px;padding:8px 10px;font-weight:600;font-size:13.5px}
+.nav button:hover{background:#12314a;color:#fff}
+.nav button[aria-current="page"]{background:var(--green);color:#fff}
+.nav button .ic{width:18px;text-align:center;opacity:.9}
+.nav button .badge{margin-left:auto;background:#1d435f;color:#bfe0d3;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:800}
+.side-foot{padding:12px 14px;border-top:1px solid rgba(255,255,255,.08);font-size:11.5px;color:#8fb0c2}
+.side-foot .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:6px}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:15;height:var(--top-h);background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 18px}
+.menu-btn{display:none;width:40px;height:40px;border-radius:11px;border:1px solid var(--line);background:#fff;font-size:18px}
+.crumb{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;min-width:0}
+.crumb b{color:var(--ink);font-size:14px}
+.search{margin-left:auto;display:flex;align-items:center;gap:8px;background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:7px 12px;min-width:230px}
+.search input{border:0;background:none;outline:none;width:100%;color:var(--ink)}
+.preview-pill{display:flex;align-items:center;gap:7px;background:var(--gold-soft);color:#7c3a06;border:1px solid #fcd34d;border-radius:999px;padding:6px 11px;font-weight:800;font-size:11.5px;white-space:nowrap}
+.preview-pill .pulse{width:8px;height:8px;border-radius:50%;background:var(--gold);animation:pulse 1.6s infinite}
+@keyframes pulse{0%{opacity:1}50%{opacity:.35}100%{opacity:1}}
+.avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#18A982,#1268a8);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px}
+.icon-btn{position:relative;width:38px;height:38px;border-radius:11px;border:1px solid var(--line);background:#fff;display:grid;place-items:center;font-size:16px}
+.icon-btn .n{position:absolute;top:-5px;right:-5px;background:var(--red);color:#fff;border-radius:999px;font-size:10px;font-weight:800;padding:1px 5px}
+
+.content{padding:20px 22px 60px;max-width:1420px;width:100%;margin:0 auto}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-bottom:16px;flex-wrap:wrap}
+.page-head h1{font-size:22px;letter-spacing:-.01em}
+.page-head p{margin:3px 0 0;color:var(--muted);font-size:13px}
+.head-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ---------- generic components ---------- */
+.grid{display:grid;gap:14px}
+.grid.kpi{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.grid.cols-2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.grid.cols-3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px}
+.card h3{font-size:14px;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.card h3 .sub{margin-left:auto;font-weight:600;font-size:11px;color:var(--muted)}
+.kpi{padding:15px 16px;position:relative;overflow:hidden}
+.kpi .label{color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.kpi .value{font-size:26px;font-weight:900;margin:6px 0 2px;letter-spacing:-.02em}
+.kpi .delta{font-size:12px;font-weight:700}
+.kpi .delta.up{color:var(--green-d)} .kpi .delta.down{color:var(--red)}
+.kpi .spark{position:absolute;right:12px;top:12px;opacity:.9}
+.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:8px 13px;font-weight:700;font-size:13px}
+.btn:hover{background:var(--panel-2)}
+.btn.primary{background:var(--green);border-color:var(--green);color:#fff}
+.btn.primary:hover{background:var(--green-d)}
+.btn.danger{background:var(--red-soft);border-color:#fecaca;color:var(--red)}
+.btn.ghost{background:transparent}
+.btn.sm{padding:5px 9px;font-size:12px;border-radius:8px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:#fff}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;color:var(--muted);font-weight:800;text-transform:uppercase;letter-spacing:.04em;padding:10px 12px;background:var(--panel-2);border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line-2);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:#fafcfb}
+.pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 9px;font-size:11.5px;font-weight:800;white-space:nowrap}
+.pill.green{background:var(--green-soft);color:#0d6b52}
+.pill.blue{background:#e0f2fe;color:#075985}
+.pill.gold{background:var(--gold-soft);color:#92400e}
+.pill.red{background:var(--red-soft);color:#991b1b}
+.pill.grey{background:#eef2f5;color:#475569}
+.pill.violet{background:var(--violet-soft);color:#5b21b6}
+.muted{color:var(--muted);font-size:12.5px}
+.money{font-weight:800;white-space:nowrap}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.stack{display:flex;flex-direction:column;gap:10px}
+.divider{height:1px;background:var(--line);margin:12px 0}
+.avatar-sm{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#18A982,#1268a8);color:#fff;display:grid;place-items:center;font-size:11px;font-weight:800;flex:0 0 auto}
+.toggle{position:relative;width:42px;height:24px;border-radius:999px;background:#cbd5e1;border:0;transition:.15s;flex:0 0 auto}
+.toggle::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.toggle.on{background:var(--green)}
+.toggle.on::after{left:21px}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}
+.field label{font-size:12px;font-weight:700;color:#334155}
+.field input,.field select,.field textarea{border:1px solid #cfdbe3;border-radius:10px;padding:9px 11px;outline:none;background:#fff}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tabs button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:12.5px;color:#475569}
+.tabs button.on{background:#0c2233;color:#fff;border-color:#0c2233}
+.note{border-left:3px solid var(--gold);background:var(--gold-soft);color:#7c3a06;border-radius:10px;padding:10px 12px;font-size:12.5px}
+.note.green{border-color:var(--green);background:var(--green-soft);color:#0d6b52}
+.note.red{border-color:var(--red);background:var(--red-soft);color:#991b1b}
+.progress{height:8px;border-radius:999px;background:#eef2f5;overflow:hidden}
+.progress>i{display:block;height:100%;background:linear-gradient(90deg,var(--green),#34d399);border-radius:999px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+.matrix td,.matrix th{text-align:center}
+.matrix td:first-child,.matrix th:first-child{text-align:left}
+.matrix .yes{color:var(--green-d);font-weight:900}
+.matrix .no{color:#cbd5e1}
+.matrix .partial{color:var(--gold);font-weight:900}
+.toast-wrap{position:fixed;right:18px;bottom:18px;z-index:60;display:flex;flex-direction:column;gap:8px;max-width:min(92vw,360px)}
+.toast{background:#0c2233;color:#eaf4f1;border-radius:12px;padding:11px 14px;font-size:13px;box-shadow:var(--shadow);display:flex;gap:9px;align-items:flex-start;animation:slidein .18s ease}
+.toast b{color:#7fe3c4}
+.toast.err{background:#7f1d1d}
+@keyframes slidein{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
+.section-mark{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;color:#7c3a06;background:var(--gold-soft);border:1px dashed #f59e0b;border-radius:8px;padding:3px 8px;margin-left:8px;vertical-align:middle}
+.empty{padding:26px;text-align:center;color:var(--muted);border:1px dashed #cfdbe3;border-radius:14px;background:#fff}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.kv dt{color:var(--muted)} .kv dd{margin:0;font-weight:700}
+.banner{display:flex;align-items:center;gap:12px;background:linear-gradient(90deg,#0c2233,#123a52);color:#eaf4f1;border-radius:14px;padding:12px 16px;margin-bottom:16px}
+.banner .tag{background:var(--gold);color:#3b2204;border-radius:999px;font-size:10.5px;font-weight:900;padding:3px 9px;letter-spacing:.05em}
+.banner b{color:#fff}
+.banner span{font-size:12.5px;color:#a9c6d6}
+
+@media(max-width:1080px){.grid.cols-3{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}}
+@media(max-width:860px){
+  .sidebar{position:fixed;top:0;left:0;bottom:0;transform:translateX(-104%);transition:transform .2s;box-shadow:0 12px 40px rgba(15,42,61,.25)}
+  body.nav-open .sidebar{transform:none}
+  .menu-btn{display:grid;place-items:center}
+  .search{min-width:0;flex:1}
+  .content{padding:14px 12px 50px}
+  .crumb .sub-crumb{display:none}
+  .preview-pill .txt{display:none}
+  .grid.cols-2{grid-template-columns:1fr}
+  .topbar{padding:0 12px;gap:8px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ================= SIDEBAR ================= -->
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="logo">S</div>
+      <div><b>SokoHai</b><small>Central Super Admin</small></div>
+    </div>
+    <div class="rolebox">
+      <label for="roleSelect">Nafasi inayosimamiwa (demo)</label>
+      <select id="roleSelect" aria-label="Chagua nafasi">
+        <option value="superAdmin">Super Admin — mamlaka yote</option>
+        <option value="financeAdmin">Finance Admin</option>
+        <option value="marketplaceAdmin">Operations / Marketplace Admin</option>
+        <option value="moderationAdmin">Moderation Admin</option>
+        <option value="customerSupportAdmin">Support Admin</option>
+      </select>
+    </div>
+    <nav class="nav" id="nav" aria-label="Sehemu za utawala"></nav>
+    <div class="side-foot"><span class="dot"></span>Preview hii ni ya sample data tu.<br>Hakijaunganishwa na production.</div>
+  </aside>
+
+  <!-- ================= MAIN ================= -->
+  <div class="main">
+    <header class="topbar">
+      <button class="menu-btn" id="menuBtn" aria-label="Menyu">☰</button>
+      <div class="crumb"><b id="crumbTitle">Muhtasari</b><span class="sub-crumb" id="crumbSub"></span></div>
+      <div class="search">🔎 <input id="globalSearch" placeholder="Tafuta (preview)…" aria-label="Tafuta"></div>
+      <div class="preview-pill"><span class="pulse"></span><span class="txt">PREVIEW · DATA YA MFANO</span><span>SAMPLE</span></div>
+      <button class="icon-btn" id="notifBtn" aria-label="Arifa">🔔<span class="n" id="notifCount">3</span></button>
+      <div class="avatar" id="meAvatar">SA</div>
+    </header>
+
+    <main class="content" id="view" tabindex="-1"></main>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toasts" aria-live="polite"></div>
+
+<script>
+/* ============================================================
+   SAMPLE DATA — PREVIEW ONLY. None of these values are production.
+   ============================================================ */
+const ME = { name: 'Super Admin', email: 'super.admin@sokohai.example', uid: 'sa_preview_001' };
+
+const SAMPLE = {
+  kpis: {
+    revenue: { label: 'Mapato ya juma (TSh)', value: '48,250,000', delta: '+12.4%', up: true, spark: [12,18,14,22,19,28,25] },
+    orders: { label: 'Oda', value: '1,284', delta: '+8.1%', up: true, spark: [8,10,9,14,12,17,15] },
+    users: { label: 'Watumiaji waliojiunga', value: '3,912', delta: '+4.6%', up: true, spark: [4,6,5,9,8,11,10] },
+    listings: { label: 'Matangazo hai', value: '2,476', delta: '-1.2%', up: false, spark: [20,19,21,18,19,17,18] },
+    escrow: { label: 'Escrow inayosubiri (TSh)', value: '6,140,000', delta: '23 oda', up: true, spark: [6,9,7,11,10,13,12] },
+    commissions: { label: 'Kamisheni ya mfumo (TSh)', value: '2,412,500', delta: '5% escrow', up: true, spark: [3,4,5,4,6,5,7] }
+  },
+  revenueSeries: [
+    { m: 'Jul', v: 21 }, { m: 'Ago', v: 26 }, { m: 'Sep', v: 24 }, { m: 'Okt', v: 31 },
+    { m: 'Nov', v: 38 }, { m: 'Des', v: 44 }, { m: 'Jan', v: 48 }
+  ],
+  ordersByDay: [42,55,48,61,58,72,66,80,74,88,79,95],
+  categoryShare: [
+    { name: 'Bidhaa', v: 42, c: '#18A982' }, { name: 'Huduma', v: 23, c: '#1268a8' },
+    { name: 'Usafiri', v: 17, c: '#b45309' }, { name: 'Mazao', v: 11, c: '#6d28d9' }, { name: 'Nyingine', v: 7, c: '#94a3b8' }
+  ],
+  users: [
+    { uid: 'u_1042', name: 'Asha Mwinyi', email: 'asha@example.tz', role: 'Muuzaji', status: 'active', region: 'Dar es Salaam', joined: '2026-11-02', listings: 14, spend: 2450000 },
+    { uid: 'u_1043', name: 'Juma Otieno', email: 'juma@example.tz', role: 'Mnunuzi', status: 'active', region: 'Nairobi', joined: '2026-11-05', listings: 0, spend: 180000 },
+    { uid: 'u_1044', name: 'Grace Kimaro', email: 'grace@example.tz', role: 'Muuzaji', status: 'pending', region: 'Arusha', joined: '2026-12-12', listings: 3, spend: 0 },
+    { uid: 'u_1045', name: 'Said Bakari', email: 'said@example.tz', role: 'Wakala', status: 'active', region: 'Mwanza', joined: '2026-10-19', listings: 9, spend: 980000 },
+    { uid: 'u_1046', name: 'Neema Lupondo', email: 'neema@example.tz', role: 'Muuzaji', status: 'suspended', region: 'Mbeya', joined: '2026-09-28', listings: 22, spend: 4100000 },
+    { uid: 'u_1047', name: 'Omary Chuma', email: 'omary@example.tz', role: 'Dereva', status: 'active', region: 'Tanga', joined: '2026-12-01', listings: 0, spend: 0 }
+  ],
+  products: [
+    { id: 'p_5521', title: 'Mahindi safi (sack 50kg)', price: 42000, seller: 'Asha Mwinyi', status: 'published', category: 'Mazao', updated: '2026-12-27' },
+    { id: 'p_5522', title: 'iPhone 13 Pro (mwongozo)', price: 2450000, seller: 'Said Bakari', status: 'published', category: 'Elektroniki', updated: '2026-12-26' },
+    { id: 'p_5523', title: 'Juki ya industrial', price: 1750000, seller: 'Grace Kimaro', status: 'pending', category: 'Vifaa', updated: '2026-12-25' },
+    { id: 'p_5524', title: 'Mboga mboga mjini (soko la Manzese)', price: 8000, seller: 'Neema Lupondo', status: 'hidden', category: 'Chakula', updated: '2026-12-24' },
+    { id: 'p_5525', title: 'Gari la kusafirisha (Isuzu)', price: 68000000, seller: 'Omary Chuma', status: 'published', category: 'Vifaa', updated: '2026-12-23' }
+  ],
+  services: [
+    { id: 's_3301', title: 'Ushauri wa kilimo cha mahindi', price: 50000, seller: 'Asha Mwinyi', status: 'published', region: 'Arusha' },
+    { id: 's_3302', title: 'Uchomeaji wa vifaa vya chuma', price: 120000, seller: 'Juma Otieno', status: 'pending', region: 'Dar es Salaam' },
+    { id: 's_3303', title: 'Usafiri wa ndege wa kikundi', price: 300000, seller: 'Said Bakari', status: 'published', region: 'Mwanza' }
+  ],
+  posts: [
+    { id: 'post_88', author: 'Grace Kimaro', type: 'Post', text: 'Tunauza mahindi kwa bei nafuu…', reports: 4, status: 'flagged', created: '2026-12-28' },
+    { id: 'post_89', author: 'Neema Lupondo', type: 'Comment', text: 'Huduma yake ni mbaya sana…', reports: 2, status: 'flagged', created: '2026-12-28' },
+    { id: 'post_90', author: 'Omary Chuma', type: 'Review', text: 'Bidhaa nzuri, ilinitelewa…', reports: 1, status: 'pending', created: '2026-12-27' },
+    { id: 'post_91', author: 'Asha Mwinyi', type: 'Comment', text: 'Asante kwa msaada wako.', reports: 0, status: 'visible', created: '2026-12-26' }
+  ],
+  priceReview: [
+    { id: 'o_7701', item: 'iPhone 13 Pro', order: 2450000, server: 2300000, reason: 'Kiasi kilicholipwa ni pungufu ya bei ya server', status: 'price_review' },
+    { id: 'o_7702', item: 'Juki ya industrial', order: 1600000, server: 1750000, reason: 'Bei ya server tofauti', status: 'price_review' }
+  ],
+  promotions: [
+    { id: 'PRM-8KQ2MZ', seller: 'Asha Mwinyi', product: 'Mahindi safi', package: 'Boost 3,000 views · siku 3', amount: 15000, status: 'pending', ref: 'MPESA 8KQ2MZ' },
+    { id: 'PRM-2AX9PL', seller: 'Said Bakari', product: 'iPhone 13 Pro', package: 'Boost 10,000 views · siku 7', amount: 45000, status: 'active', ref: 'TIGOPESA 2AX9PL' },
+    { id: 'PRM-7QW3RT', seller: 'Grace Kimaro', product: 'Juki ya industrial', package: 'Msingi', amount: 10000, status: 'rejected', ref: '—' }
+  ],
+  offers: [
+    { id: 'of_101', from: 'Juma Otieno', to: 'Asha Mwinyi', item: 'Mahindi safi', amount: 38000, state: 'Kulibiwa', created: '2026-12-28' },
+    { id: 'of_102', from: 'Neema Lupondo', to: 'Grace Kimaro', item: 'Juki ya industrial', amount: 1500000, state: 'Kukataliwa', created: '2026-12-27' }
+  ],
+  subscriptions: [
+    { plan: 'BASIC SELLER', price: 10000, period: 'mwezi', active: 214, status: 'active' },
+    { plan: 'UNLIMITED PRO', price: 35000, period: 'mwezi', active: 96, status: 'active' },
+    { plan: 'MONTHLY PACKAGE', price: 4000, period: 'mwezi', active: 132, status: 'active' },
+    { plan: 'YEARLY SAVER', price: 43000, period: 'mwaka', active: 41, status: 'active' }
+  ],
+  subscribers: [
+    { uid: 'u_1042', name: 'Asha Mwinyi', plan: 'UNLIMITED PRO', until: '2027-01-14', status: 'Active' },
+    { uid: 'u_1045', name: 'Said Bakari', plan: 'BASIC SELLER', until: '2027-01-02', status: 'Active' },
+    { uid: 'u_1048', name: 'Rehema Ally', plan: 'YEARLY SAVER', until: '2027-12-19', status: 'Active' },
+    { uid: 'u_1049', name: 'Kassim Juma', plan: 'MONTHLY PACKAGE', until: '2026-12-30', status: 'Expiring' }
+  ],
+  transactions: [
+    { id: 'tx_9001', type: 'SokoPay', order: 'o_7701', amount: 2450000, fee: 122500, status: 'completed', at: '2026-12-28 14:20' },
+    { id: 'tx_9002', type: 'Wallet', order: '—', amount: 500000, fee: 0, status: 'pending', at: '2026-12-28 13:05' },
+    { id: 'tx_9003', type: 'PesaPal', order: 'o_7698', amount: 980000, fee: 49000, status: 'completed', at: '2026-12-27 18:44' },
+    { id: 'tx_9004', type: 'Escrow', order: 'o_7690', amount: 1750000, fee: 87500, status: 'held', at: '2026-12-26 09:12' }
+  ],
+  withdrawals: [
+    { id: 'wd_201', user: 'Asha Mwinyi', amount: 500000, channel: 'M-Pesa', status: 'pending', at: '2026-12-28' },
+    { id: 'wd_202', user: 'Said Bakari', amount: 250000, channel: 'Bank', status: 'pending_2nd', at: '2026-12-27' }
+  ],
+  disputes: [
+    { id: 'dp_301', order: 'o_7690', amount: 1750000, openedBy: 'Mnunuzi', reason: 'Bidhaa haikufika', status: 'open', at: '2026-12-28' },
+    { id: 'dp_302', order: 'o_7681', amount: 320000, openedBy: 'Muuzaji', reason: 'Mnunuzi hakulipi', status: 'under_review', at: '2026-12-26' }
+  ],
+  refunds: [
+    { id: 'rf_401', order: 'o_7677', amount: 150000, reason: 'Bidhaa imeharibika', status: 'pending', at: '2026-12-27' }
+  ],
+  reports: [
+    { id: 'rp_501', type: 'Tangazo', target: 'p_5524', reason: 'Matangazo ya uvumi', status: 'open', at: '2026-12-28' },
+    { id: 'rp_502', type: 'Chat', target: 'conv_88', reason: 'Udanganyifu', status: 'open', at: '2026-12-27' },
+    { id: 'rp_503', type: 'Support', target: 'SR-9F2KQ1', reason: 'Malipo yameshindikana', status: 'in_progress', at: '2026-12-26' }
+  ],
+  security: [
+    { id: 'se_1', kind: 'ADMIN_PERMISSION_DENIED', who: 'finance@…', detail: 'adminSetRole', at: '2026-12-28 14:02' },
+    { id: 'se_2', kind: 'ROLE_CHANGED', who: 'super.admin@…', detail: 'role=marketplaceAdmin', at: '2026-12-27 11:20' },
+    { id: 'se_3', kind: 'POLICY_CHANGED', who: 'super.admin@…', detail: 'escrow.disputeWindowHours', at: '2026-12-26 16:40' },
+    { id: 'se_4', kind: 'ADMIN_MFA_REQUIRED', who: 'ops@…', detail: 'withdrawalResolve', at: '2026-12-25 08:15' }
+  ],
+  audit: [
+    { at: '2026-12-28 14:20', action: 'LISTING_HIDDEN', actor: 'ops@sokohai.example', target: 'products/p_5524', reason: 'Matangazo ya uvumi' },
+    { at: '2026-12-28 14:02', action: 'ROLE_SET', actor: 'super.admin@…', target: 'users/u_1050', reason: 'Kuongeza mama mfanyakazi' },
+    { at: '2026-12-28 11:30', action: 'DISPUTE_RESOLVED', actor: 'finance@…', target: 'orders/o_7681', reason: 'Kugawanya fedha' },
+    { at: '2026-12-27 18:44', action: 'WITHDRAWAL_PAID', actor: 'finance@…', target: 'wd_202', reason: 'Nimelipa kwa M-Pesa' },
+    { at: '2026-12-27 11:20', action: 'SYSTEM_CONFIG_CHANGED', actor: 'super.admin@…', target: 'system/config', reason: 'fees.boost=false' },
+    { at: '2026-12-26 16:40', action: 'ESCROW_POLICY_SET', actor: 'super.admin@…', target: 'system/config', reason: 'Kuongeza muda wa mgogoro' }
+  ],
+  paymentMethods: [
+    { name: 'PesaPal', kind: 'Gateway ya kadi / simu', status: true },
+    { name: 'M-Pesa', kind: 'Manual (MPESA/Benki)', status: true },
+    { name: 'Tigo Pesa', kind: 'Manual (MPESA/Benki)', status: true },
+    { name: 'Airtel Money', kind: 'Manual (MPESA/Benki)', status: false },
+    { name: 'Halopesa', kind: 'Manual (MPESA/Benki)', status: false },
+    { name: 'Bank', kind: 'Manual (MPESA/Benki)', status: true }
+  ],
+  featureFlags: [
+    { key: 'auction', label: 'Mnada (Live auction)', on: true, desc: 'SokoHuru: imezimwa. Kuweka pesa halisi kunahitaji idhini ya Super Admin.' },
+    { key: 'priceDrop', label: 'Bei Kushuka (Price Drop)', on: false, desc: 'Flash sales kwa bei inayoshuka.' },
+    { key: 'groupBuy', label: 'Nunua Pamoja (Group Buy)', on: true, desc: 'Pesa halisi (escrow_commit) imeidhinishwa na Super Admin.' },
+    { key: 'wallet', label: 'Wallet (kuweka/kutoa pesa)', on: true, desc: 'Salio la mtumiaji, ombi na ufaidiwa.' },
+    { key: 'escrow', label: 'SokoPay / Escrow', on: true, desc: 'Malipo yanasimamiwa hadi kukubaliwa.' },
+    { key: 'checkout', label: 'Malipo ndani ya programu', on: true, desc: 'PesaPal checkout kwenye SokoHai.' },
+    { key: 'delivery', label: 'Kuagiza usafiri', on: true, desc: 'Ride requests, tokens, custody.' },
+    { key: 'paidEntitlements', label: 'Ada ya boost / subscription', on: false, desc: 'Boost na subscription kwa pesa halisi.' },
+    { key: 'promotionsManual', label: 'Matangazo ya kulipia (manual)', on: true, desc: 'Seller analipa, admin anathibitisha kwa rekodi.' }
+  ],
+  fees: [
+    { key: 'commission', label: 'Kamisheni ya mfumo', value: '5%', desc: 'Inakatwa kwenye escrow / SokoPay payout.' },
+    { key: 'deposit', label: 'Deposit ya mnada / group buy', value: 'TSh 1,300', desc: 'Serious actions: bid/join/lock.' },
+    { key: 'subscription', label: 'Ada ya subscription', value: 'TSh 4,000–43,000', desc: 'Usajili wa duka (mwezi/mwaka).' },
+    { key: 'boost', label: 'Ada ya boost', value: 'TSh 10,000+', desc: 'Kukuza matangazo (views × siku).' },
+    { key: 'offline_registration', label: 'Usajili wa mwanachama offline', value: 'TSh 2,100', desc: 'Kupitia wakala.' },
+    { key: 'agent_registration', label: 'Usajili wa wakala', value: 'TSh 3,100', desc: 'Wakala mpya wa SokoHai.' }
+  ],
+  modules: [
+    { key: 'bidhaa', label: 'Bidhaa na Soko', on: true },
+    { key: 'huduma', label: 'Huduma na Mafundi', on: true },
+    { key: 'usafiri', label: 'Usafirishaji na Dereva', on: true },
+    { key: 'alerts', label: 'Alert System (Biashara Live)', on: true },
+    { key: 'stories', label: 'Stories', on: true },
+    { key: 'live', label: 'Live commerce', on: false }
+  ],
+  roles: [
+    { key: 'superAdmin', name: 'Super Admin', desc: 'Mamlaka yote: pesa, roles, sera, mfumo.', perms: ['*'] },
+    { key: 'financeAdmin', name: 'Finance Admin', desc: 'Fedha, maamuzi ya escrow, audit.', perms: ['finance.read','finance.manage','audit.read'] },
+    { key: 'marketplaceAdmin', name: 'Operations Admin', desc: 'Soko, matangazo, bei, oda.', perms: ['marketplace.read','marketplace.manage'] },
+    { key: 'moderationAdmin', name: 'Moderation Admin', desc: 'Maudhui, ripoti, trust badges.', perms: ['moderation.read','moderation.manage','reports.read'] },
+    { key: 'customerSupportAdmin', name: 'Support Admin', desc: 'Maombi ya msaada, watumiaji, oda.', perms: ['support.read','support.manage','users.read','orders.read'] }
+  ],
+  permissions: ['users.read','marketplace.read','marketplace.manage','orders.read','finance.read','finance.manage','moderation.read','moderation.manage','reports.read','support.read','support.manage','security.read','security.manage','audit.read','roles.manage']
+};
+
+/* ============================================================
+   NAVIGATION + PERMISSION MODEL (preview of the real one)
+   ============================================================ */
+const SECTION_PERMS = {
+  overview:'*', users:'users.read', roles:'roles.manage', products:'marketplace.read', posts:'moderation.read',
+  pricing:'finance.read', promotions:'marketplace.manage', finance:'finance.read', subscriptions:'finance.read',
+  payments:'finance.read', reports:'reports.read', security:'security.read', settings:'*'
+};
+const ROLE_PERMS = {
+  superAdmin:['*'],
+  financeAdmin:['finance.read','finance.manage','audit.read'],
+  marketplaceAdmin:['marketplace.read','marketplace.manage'],
+  moderationAdmin:['moderation.read','moderation.manage','reports.read'],
+  customerSupportAdmin:['support.read','support.manage','users.read','orders.read']
+};
+let ROLE = 'superAdmin';
+const can = (perm) => ROLE==='superAdmin' || (ROLE_PERMS[ROLE]||[]).includes(perm) || (ROLE_PERMS[ROLE]||[]).includes('*');
+
+const NAV = [
+  { group:'Muhtasari', items:[['overview','Muhtasari','📊']] },
+  { group:'Watu', items:[['users','Watumiaji','👥'],['roles','Majukumu na ruhusa','🛡️']] },
+  { group:'Soko', items:[['products','Bidhaa na Huduma','🛍️'],['posts','Udhibiti wa maudhui','💬'],['pricing','Bei na Ada','🏷️'],['promotions','Matangazo na Ofa','📣']] },
+  { group:'Fedha', items:[['finance','Fedha na Mapato','💰'],['subscriptions','Vifurushi (Subscriptions)','🔁'],['payments','Malipo na SokoPay','💳']] },
+  { group:'Usalama', items:[['reports','Ripoti na Malalamiko','⚠️'],['security','Usalama na Audit','🔐'],['settings','Mipangilio ya mfumo','⚙️']] }
+];
+
+const TITLES = {
+  overview:['Muhtasari','Mfumo, fedha na kazi zinazosubiri'],
+  users:['Watumiaji','Akaunti, hali, uvunjaji, uyunayunanyo'],
+  roles:['Majukumu na ruhusa','Super Admin · Fedha · Soko · Udhibiti · Msaada'],
+  products:['Bidhaa na Huduma','Kuhariri, kuficha na kurejesha'],
+  posts:['Udhibiti wa maudhui','Post, comments na reviews'],
+  pricing:['Bei na Ada','Kamisheni, ada za kila huduma, ukaguzi wa bei'],
+  promotions:['Matangazo na Ofa','Matangazo ya kulipia, ofa, coupons ( Preview )'],
+  finance:['Fedha na Mapato','Wallet, commissions, revenue, refunds'],
+  subscriptions:['Vifurushi (Subscriptions)','Plan, bei, wanachama'],
+  payments:['Malipo na SokoPay','Njia za malipo, miamala, escrow'],
+  reports:['Ripoti na Malalamiko','Matangazo, chat, support'],
+  security:['Usalama na Audit','Security events na admin audit log'],
+  settings:['Mipangilio ya mfumo','Global settings, feature flags, modules']
+};
+
+/* ============================================================
+   HELPERS
+   ============================================================ */
+const $ = (s, el) => (el||document).querySelector(s);
+const esc = (v) => String(v==null?'':v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = (n) => 'TSh ' + Number(n||0).toLocaleString('en-TZ');
+const pill = (t, cls) => `<span class="pill ${cls||'grey'}">${esc(t)}</span>`;
+const statusPill = (s) => ({
+  active:'green', published:'green', completed:'green', visible:'green', Active:'green', paid:'green', on:'green',
+  pending:'gold', pending_2nd:'blue', pending_review:'gold', price_review:'gold', Expiring:'gold', held:'blue', under_review:'blue', in_progress:'blue', flagged:'red', hidden:'red', suspended:'red', rejected:'red', open:'red'
+  }[s] ? pill(s, {active:'green',published:'green',completed:'green',visible:'green',Active:'green',paid:'green',on:'green',pending:'gold',pending_2nd:'blue',price_review:'gold',Expiring:'gold',held:'blue',under_review:'blue',in_progress:'blue',flagged:'red',hidden:'red',suspended:'red',rejected:'red',open:'red'}[s]) : pill(s,'grey'));
+
+function toast(msg, type) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (type === 'err' ? ' err' : '');
+  el.innerHTML = `<span>${type==='err'?'⚠️':'✅'}</span><div>${msg}</div>`;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = '.25s'; setTimeout(() => el.remove(), 260); }, 3200);
+}
+function demo(label) { toast(`<b>Preview:</b> "${label}" haujaendeshwa — data ni ya mfano.`, 'err'); }
+
+function sparkline(values, w, h, color) {
+  const max = Math.max.apply(null, values), min = Math.min.apply(null, values);
+  const pts = values.map((v,i) => [ (i/(values.length-1))*w, h - ((v-min)/((max-min)||1))*(h-2) - 1 ]);
+  const d = pts.map((p,i) => (i?'L':'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><path d="${d}" fill="none" stroke="${color||'#18A982'}" stroke-width="2" stroke-linecap="round"/></svg>`;
+}
+function barChart(values, labels, h) {
+  const max = Math.max.apply(null, values);
+  const w = 100 / values.length;
+  const bars = values.map((v,i) => {
+    const bh = Math.max(2, (v/max)*(h-18));
+    return `<rect x="${(i*w + w*0.18).toFixed(2)}%" y="${(h-bh).toFixed(1)}" width="${(w*0.64).toFixed(2)}%" height="${bh.toFixed(1)}" rx="2.5" fill="${i===values.length-1?'#18A982':'#9fd9c6'}"><title>${labels[i]}: ${v}</title></rect>`;
+  }).join('');
+  return `<svg viewBox="0 0 320 ${h}" preserveAspectRatio="none" style="width:100%;height:${h}px;display:block">${bars}</svg>`;
+}
+function lineChart(series, w, h) {
+  const vals = series.map(s=>s.v), max = Math.max.apply(null, vals), min = 0;
+  const px = i => 14 + (i/(series.length-1))*(w-28);
+  const py = v => h-20 - ((v-min)/((max-min)||1))*(h-34);
+  const pts = series.map((s,i)=>[px(i),py(s.v)]);
+  const d = pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+  const area = d + ` L ${px(series.length-1).toFixed(1)} ${h-20} L ${px(0).toFixed(1)} ${h-20} Z`;
+  const dots = pts.map((p,i)=>`<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3" fill="#0c2233"/><title>${series[i].m}: TSh ${series[i].v}M</title>`).join('');
+  const xl = series.map((s,i)=>`<text x="${px(i).toFixed(1)}" y="${h-6}" font-size="9" fill="#5b6b7a" text-anchor="middle">${s.m}</text>`).join('');
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;display:block"><path d="${area}" fill="rgba(24,169,130,.12)"/><path d="${d}" fill="none" stroke="#18A982" stroke-width="2.5" stroke-linecap="round"/>${dots}${xl}</svg>`;
+}
+function donut(parts, size) {
+  const total = parts.reduce((a,p)=>a+p.v,0);
+  let acc = 0; const r = size/2-8, cx=size/2, cy=size/2, circ = 2*Math.PI*r;
+  const segs = parts.map(p => {
+    const frac = p.v/total; const dash = frac*circ; const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${p.c}" stroke-width="14" stroke-dasharray="${dash.toFixed(2)} ${(circ-dash).toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${p.name}: ${p.v}%</title></circle>`;
+    acc += dash; return seg;
+  }).join('');
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${segs}<text x="${cx}" y="${cy+4}" text-anchor="middle" font-size="15" font-weight="900" fill="#0f2a3d">${total}%</text></svg>`;
+}
+
+/* ============================================================
+   SECTION RENDERERS
+   ============================================================ */
+const R = {};
+
+R.overview = function () {
+  const k = SAMPLE.kpis;
+  const kpiCard = (key) => `<div class="card kpi"><div class="label">${k[key].label}</div><div class="value">${k[key].value}</div><div class="delta ${k[key].up?'up':'down'}">${k[key].delta}</div><div class="spark">${sparkline(k[key].spark,64,26)}</div></div>`;
+  return `
+  <div class="banner"><span class="tag">PREVIEW</span><div><b>Kituo cha Super Admin — muhtasari wa mfumo mzima.</b><br><span>Data yote hapa ni ya mfano. Hakuna muunganisho na production. Mipangilio halisi inathibitishwa na server (adminWhoAmI).</span></div></div>
+  <div class="grid kpi">${['revenue','orders','users','listings','escrow','commissions'].map(kpiCard).join('')}</div>
+  <div class="grid cols-2" style="margin-top:14px">
+    <div class="card"><h3>Mapato ya miezi 7 <span class="sub">TSh miongoni mwa mamilioni</span></h3>${lineChart(SAMPLE.revenueSeries, 640, 220)}</div>
+    <div class="card"><h3>Oda kwa siku <span class="sub">siku 12 zilizopita</span></h3>${barChart(SAMPLE.ordersByDay, SAMPLE.ordersByDay.map((_,i)=>'S'+(i+1)), 220)}</div>
+  </div>
+  <div class="grid cols-3" style="margin-top:14px">
+    <div class="card"><h3>Mgawanyo wa kategoria</h3><div class="row">${donut(SAMPLE.categoryShare,130)}<div class="legend" style="flex:1">${SAMPLE.categoryShare.map(c=>`<span><i style="background:${c.c}"></i>${c.name} ${c.v}%</span>`).join('')}</div></div></div>
+    <div class="card"><h3>Kazi zinazosubiri</h3>${[['Oda kwenye ukaguzi wa bei',2,'price_review'],['Migogoro iliyo wazi',2,'open'],['Maombi ya kutoa pesa',2,'pending'],['Matangazo yanayosubiri',1,'pending'],['Maombi ya uwakala',3,'pending']].map(x=>`<div style="margin-bottom:9px"><div class="row" style="justify-content:space-between"><b>${x[0]}</b>${statusPill(x[2])}</span></div><div class="muted">${x[1]} kipengee</div></div>`).join('')}</div>
+    <div class="card"><h3>Mfumo &amp; Usalama</h3><div class="kv"><dt>Security events (siku 7)</dt><dd>4</dd><dt>Admin actions (siku 7)</dt><dd>318</dd><dt>Feature flags hai</dt><dd>7 / 9</dd><dt>Audit log</dt><dd>Append-only ✓</dd></div><div class="divider"></div><div class="note green">Kila kitendo nyeti kinahitaji sababu na kuandikwa kwenye <code>admin_audit_log</code>.</div></div>
+  </div>`;
+};
+
+R.users = function () {
+  return `
+  <div class="tabs">
+    <button class="on" data-tab="all">Wote (${SAMPLE.users.length})</button>
+    <button data-tab="suspended">Zimesimamishwa (${SAMPLE.users.filter(u=>u.status==='suspended').length})</button>
+    <button data-tab="pending">Wanapanga (${SAMPLE.users.filter(u=>u.status==='pending').length})</button>
+    <button data-tab="roles">Majukumu</button>
+  </div>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h3>Orodha ya watumiaji <span class="section-mark">SAMPLE</span></h3>
+      <div class="row"><button class="btn sm" onclick="demo('Ongeza mtumiaji')">＋ Ongeza</button><button class="btn sm" onclick="demo('Ingiza watumiaji')">⬆️ Ingiza</button></div>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Mtumiaji</th><th>Barua pepe</th><th>Cheo</th><th>Mkoa</th><th>Hali</th><th>Matangazo</th><th>Matumizi</th><th></th></tr></thead>
+      <tbody>${SAMPLE.users.map(u=>`<tr>
+        <td><div class="row"><div class="avatar-sm">${esc(u.name.split(' ').map(x=>x[0]).join('').slice(0,2))}</div><div><b>${esc(u.name)}</b><br><code>${esc(u.uid)}</code></div></div></td>
+        <td>${esc(u.email)}</td><td>${pill(u.role, u.role==='Wakala'?'violet':'blue')}</td><td class="muted">${esc(u.region)}</td>
+        <td>${statusPill(u.status)}</td><td class="muted">${u.listings}</td><td class="money">${money(u.spend)}</td>
+        <td><div class="row">
+          <button class="btn sm" onclick="demo('Angalia kipaumbele ${esc(u.name)}')">Angalia</button>
+          ${u.status==='suspended'
+            ? `<button class="btn sm" onclick="demo('Rejesha ${esc(u.name)}')">Rejesha</button>`
+            : `<button class="btn sm danger" onclick="demo('Simamisha ${esc(u.name)}')">Simamisha</button>`}
+        </div></td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="muted" style="margin-top:10px">Uhesabu wa mfumo (ufikiaji — <code>users.read</code>). Kusimamisha kunazima Auth + revoke tokens; Super Admin pekee anaweza kusimamisha admin. Kila kitendo ni na sababu + audit.</p>
+  </div>`;
+};
+
+R.roles = function () {
+  const permSet = SAMPLE.permissions;
+  const matrix = SAMPLE.roles.map(r => {
+    const allowed = r.perms[0]==='*' ? permSet : r.perms;
+    return `<tr><td><b>${esc(r.name)}</b><br><span class="muted">${esc(r.desc)}</span></td>${permSet.map(p=>{
+      const yes = allowed.includes('*') || allowed.includes(p);
+      const partial = !yes && (p==='roles.manage' ? false : false);
+      return `<td class="${yes?'yes':'no'}">${yes?'✓':'—'}</td>`;
+    }).join('')}</tr>`;
+  }).join('');
+  return `
+  <div class="grid cols-2">
+    <div class="card"><h3>Vyeo na maelezo</h3><div class="stack">
+      ${SAMPLE.roles.map(r=>`<div class="row" style="justify-content:space-between;gap:10px"><div><b>${esc(r.name)}</b><div class="muted">${esc(r.desc)}</div></div><span class="pill grey">${r.perms.join(', ')}</span></div>`).join('<div class="divider"></div>')}
+    </div></div>
+    <div class="card"><h3>Matrix ya ruhusa <span class="section-mark">SAMPLE</span></h3><div class="table-wrap"><table class="matrix"><thead><tr><th>Cheo</th>${permSet.map(p=>`<th>${esc(p)}</th>`).join('')}</tr></thead><tbody>${matrix}</tbody></table></div>
+      <p class="muted" style="margin-top:10px">Ruhusa zinathibitishwa na <b>server</b> katika kila Cloud Function (<code>functions/authz.js</code>), na na Firestore rules. Frontend hujificha tu.</p></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Badilika cheo (Super Admin + MFA)</h3>
+    <div class="row">
+      <input id="roleUid" placeholder="UID au barua pepe" style="flex:1;min-width:200px;border:1px solid #cfdbe3;border-radius:10px;padding:9px 11px">
+      <select id="rolePick" style="border:1px solid #cfdbe3;border-radius:10px;padding:9px 11px">${SAMPLE.roles.map(r=>`<option value="${r.key}">${esc(r.name)}</option>`).join('')}<option value="none">Ondoa cheo</option></select>
+      <button class="btn primary" onclick="demo('Badilika cheo')">Badilika</button>
+    </div>
+    <div class="note" style="margin-top:10px">Barua pepe lazima iwe imethibitishwa. Mabadiliko yanazingatiwa kwenye <code>admin_audit_log</code> na <code>security_events</code>, na kinaanza baada ya mtumiaji kuingia tena.</div>
+  </div>`;
+};
+
+R.products = function () {
+  const rows = (list, kind) => list.map(p=>`<tr>
+    <td><div><b>${esc(p.title)}</b><br><code>${esc(p.id)} · ${esc(p.seller)}</code></div></td>
+    <td>${pill(kind,'blue')}</td><td class="muted">${esc(p.category||'—')}</td>
+    <td class="money">${money(p.price)}</td><td>${statusPill(p.status)}</td><td class="muted">${esc(p.updated)}</td>
+    <td><div class="row">
+      <button class="btn sm" onclick="demo('Hariri ${esc(p.id)}')">Hariri</button>
+      ${p.status==='hidden'
+        ? `<button class="btn sm" onclick="demo('Rudisha ${esc(p.id)}')">Rudisha</button>`
+        : `<button class="btn sm danger" onclick="demo('Ficha ${esc(p.id)}')">Ficha</button>`}
+    </div></td></tr>`).join('');
+  return `
+  <div class="tabs">
+    <button class="on" data-tab="products">Bidhaa (${SAMPLE.products.length})</button>
+    <button data-tab="services">Huduma (${SAMPLE.services.length})</button>
+    <button data-tab="hidden">Zilizofichwa (${SAMPLE.products.filter(p=>p.status==='hidden').length})</button>
+  </div>
+  <div class="card"><h3>Bidhaa na Huduma <span class="section-mark">SAMPLE</span></h3>
+    <div class="table-wrap"><table><thead><tr><th>Tangazo</th><th>Aina</th><th>Kategoria</th><th>Bei</th><th>Hali</th><th>Sasisho</th><th></th></tr></thead>
+    <tbody>${rows(SAMPLE.products,'Bidhaa')}${rows(SAMPLE.services,'Huduma')}</tbody></table></div>
+    <p class="muted" style="margin-top:10px">Kuficha hakuendi kwenye database ya production — hapa ni preview. Kweli: <code>adminModerateListing</code> (server) + audit.</p>
+  </div>`;
+};
+
+R.posts = function () {
+  return `
+  <div class="grid cols-2">
+    <div class="card"><h3>Foleni ya udhibiti <span class="section-mark">SAMPLE</span></h3>
+      <div class="stack">${SAMPLE.posts.map(p=>`<div style="border:1px solid var(--line);border-radius:12px;padding:11px">
+        <div class="row" style="justify-content:space-between"><div class="row"><b>${esc(p.author)}</b>${pill(p.type,'blue')}${statusPill(p.status)}</div><span class="muted">${esc(p.created)}</span></div>
+        <div style="margin:7px 0">${esc(p.text)}</div>
+        <div class="row"><span class="muted">Ripoti: ${p.reports}</span>
+          <button class="btn sm danger" onclick="demo('Ficha ${esc(p.id)}')">Ficha</button>
+          <button class="btn sm" onclick="demo('Rudisha ${esc(p.id)}')">Rudisha</button>
+          <button class="btn sm ghost" onclick="demo('Ondoa ripoti')">Ondoa ripoti</button>
+        </div></div>`).join('')}</div></div>
+    <div class="card"><h3>Kanuni na uthibitishaji</h3>
+      <div class="kv"><dt>Maoni yanayofichwa</dt><dd>12</dd><dt>Maoni yaliyofichwa na admin</dt><dd>4</dd><dt>Reviews zinazosubiri</dt><dd>7</dd><dt>Chat reports</dt><dd>2</dd></div>
+      <div class="divider"></div>
+      <div class="note">Udhibiti wa maudhui unafanywa na callable za server: <code>commentsModerate</code>, <code>creativeModerate</code>, <code>liveModerate</code>, <code>storyRemove</code>. Kila kitendo kina sababu na audit.</div>
+      <div class="divider"></div>
+      <h4 style="font-size:13px;margin-bottom:8px">Maudhui yaliyoripotiwa</h4>
+      <div class="table-wrap"><table><thead><tr><th>Aina</th><th>Lengo</th><th>Sababu</th><th>Hali</th></tr></thead><tbody>
+        <tr><td>Post</td><td><code>post_88</code></td><td>Matangazo ya uvumi</td><td>${statusPill('flagged')}</td></tr>
+        <tr><td>Comment</td><td><code>post_89</code></td><td>Maneno mabaya</td><td>${statusPill('flagged')}</td></tr>
+        <tr><td>Chat</td><td><code>conv_88</code></td><td>Udanganyifu</td><td>${statusPill('open')}</td></tr>
+      </tbody></table></div>
+    </div>
+  </div>`;
+};
+
+R.pricing = function () {
+  return `
+  <div class="grid cols-2">
+    <div class="card"><h3>Kamisheni na ada za mfumo <span class="section-mark">SAMPLE</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>Ada</th><th>Kiwango</th><th>Maelezo</th><th></th></tr></thead><tbody>
+        ${SAMPLE.fees.map(f=>`<tr><td><b>${esc(f.label)}</b></td><td class="money">${esc(f.value)}</td><td class="muted">${esc(f.desc)}</td><td><button class="btn sm" onclick="demo('Badilika ${esc(f.key)}')">Badilika</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="note green" style="margin-top:10px">Kweli: ada za kila huduma zinadhibitiwa kupitia <code>system/config.fees.*</code> na <code>toggleSys()</code>, na zinathibitishwa na server (<code>paymentGate()</code>). Kamisheni ni 5% kwenye escrow/SokoPay.</div>
+    </div>
+    <div class="card"><h3>Ukaguzi wa bei (price review) <span class="section-mark">SAMPLE</span></h3>
+      <div class="stack">${SAMPLE.priceReview.map(o=>`<div style="border:1px solid #fde68a;background:#fffbeb;border-radius:12px;padding:11px">
+        <div class="row" style="justify-content:space-between"><b>${esc(o.item)}</b>${statusPill('price_review')}</div>
+        <div class="kv" style="margin:6px 0"><dt>Kiasi cha oda</dt><dd>${money(o.order)}</dd><dt>Bei ya server</dt><dd>${money(o.server)}</dd></div>
+        <div class="muted" style="margin-bottom:8px">${esc(o.reason)}</div>
+        <div class="row"><button class="btn sm primary" onclick="demo('Idhinisha bei ${esc(o.id)}')">Idhinisha</button><button class="btn sm danger" onclick="demo('Kataa ${esc(o.id)}')">Kataa</button></div>
+      </div>`).join('')}</div>
+  </div>`;
+};
+
+R.promotions = function () {
+  return `
+  <div class="grid cols-2">
+    <div class="card"><h3>Matangazo ya kulipia <span class="section-mark">SAMPLE</span></h3>
+      <div class="stack">${SAMPLE.promotions.map(p=>`<div style="border:1px solid var(--line);border-radius:12px;padding:11px">
+        <div class="row" style="justify-content:space-between"><div><b>${esc(p.product)}</b><br><span class="muted">${esc(p.seller)} · <code>${esc(p.id)}</code></span></div>${statusPill(p.status)}</div>
+        <div class="muted" style="margin:6px 0">${esc(p.package)} · ${money(p.amount)} · Ref: ${esc(p.ref)}</div>
+        <div class="row">${p.status==='pending'?`<button class="btn sm primary" onclick="demo('Thibitisha ${esc(p.id)}')">Thibitisha &amp; washa</button><button class="btn sm danger" onclick="demo('Kataa ${esc(p.id)}')">Kataa</button>`:`<button class="btn sm" onclick="demo('Ondoa ${esc(p.id)}')">Ondoa</button>`}</div>
+      </div>`).join('')}</div>
+    <div class="card"><h3>Ofa (offers) <span class="section-mark">SAMPLE</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>Ofa</th><th>Kutoka</th><th>Kwa</th><th>Kiasi</th><th>Hali</th></tr></thead><tbody>
+        ${SAMPLE.offers.map(o=>`<tr><td><code>${esc(o.id)}</code></td><td>${esc(o.from)}</td><td>${esc(o.to)}</td><td class="money">${money(o.amount)}</td><td>${statusPill(o.state==='Kulibiwa'?'pending':'rejected')}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="note red" style="margin-top:10px"><b>Gap:</b> Huna mfumo wa coupons/discounts. "Coupons" na "discount codes" hazipo kwenye Firestore rules wala backend. Ofa zinatokana na <code>negotiationEngine</code> (majadiliano) — si sehemu ya udhibiti wa admin.</div>
+      <div class="note" style="margin-top:10px"><b>Gap:</b> Hakuna admin API/UI ya kutengeneza "offers" kwa ajili ya wateja. Matangazo ya kulipia yanawashwa kwa kuthibitisha malipo kwa mkono (manual payment refs).</div>
+    </div>
+  </div>`;
+};
+
+R.finance = function () {
+  return `
+  <div class="grid kpi" style="margin-bottom:14px">
+    <div class="card kpi"><div class="label">Wallet balances</div><div class="value">TSh 38.4M</div><div class="delta up">✓ ledger</div></div>
+    <div class="card kpi"><div class="label">Commissions</div><div class="value">TSh 2.41M</div><div class="delta up">5%</div></div>
+    <div class="card kpi"><div class="label">Escrow holds</div><div class="value">TSh 6.14M</div><div class="delta">23 oda</div></div>
+    <div class="card kpi"><div class="label">Refunds pending</div><div class="value">1</div><div class="delta down">TSh 150,000</div></div>
+  </div>
+  <div class="grid cols-2">
+    <div class="card"><h3>Miamala ya hivi karibuni <span class="section-mark">SAMPLE</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>ID</th><th>Aina</th><th>Oda</th><th>Kiasi</th><th>Ada</th><th>Hali</th><th>Wakati</th></tr></thead><tbody>
+        ${SAMPLE.transactions.map(t=>`<tr><td><code>${esc(t.id)}</code></td><td>${pill(t.type,'blue')}</td><td><code>${esc(t.order)}</code></td><td class="money">${money(t.amount)}</td><td class="money">${money(t.fee)}</td><td>${statusPill(t.status)}</td><td class="muted">${esc(t.at)}</td></tr>`).join('')}
+      </tbody></table></div></div>
+    <div class="card"><h3>Kutoa pesa &amp; migogoro <span class="section-mark">SAMPLE</span></h3>
+      <h4 style="font-size:13px;margin-bottom:8px">Maombi ya kutoa pesa</h4>
+      ${SAMPLE.withdrawals.map(w=>`<div style="border:1px solid #fde68a;background:#fffbeb;border-radius:12px;padding:10px;margin-bottom:8px"><div class="row" style="justify-content:space-between"><b>${esc(w.user)}</b><span class="money">${money(w.amount)}</span></div><div class="muted">${esc(w.channel)} · ${esc(w.id)} · ${esc(w.at)}</div><div class="row" style="margin-top:6px"><button class="btn sm primary" onclick="demo('Funga ${esc(w.id)}')">Nimelipa</button><button class="btn sm danger" onclick="demo('Kataa ${esc(w.id)}')">Kataa</button></div></div>`).join('')}
+      <h4 style="font-size:13px;margin:12px 0 8px">Migogoro</h4>
+      ${SAMPLE.disputes.map(d=>`<div style="border:1px solid #fecaca;background:#fff7f7;border-radius:12px;padding:10px;margin-bottom:8px"><div class="row" style="justify-content:space-between"><b>${esc(d.order)}</b>${statusPill(d.status)}</div><div class="muted">${esc(d.reason)} · ${money(d.amount)}</div><div class="row" style="margin-top:6px"><button class="btn sm" onclick="demo('Mpe muuzaji')">Mpe muuzaji</button><button class="btn sm" onclick="demo('Mrudishie mnunuzi')">Mrudishie mnunuzi</button><button class="btn sm ghost" onclick="demo('Gawanya')">Gawanya</button></div></div>`).join('')}
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Marejesho (refunds) <span class="section-mark">SAMPLE</span></h3>
+    <div class="table-wrap"><table><thead><tr><th>ID</th><th>Oda</th><th>Kiasi</th><th>Sababu</th><th>Hali</th><th></th></tr></thead><tbody>
+      ${SAMPLE.refunds.map(r=>`<tr><td><code>${esc(r.id)}</code></td><td><code>${esc(r.order)}</code></td><td class="money">${money(r.amount)}</td><td>${esc(r.reason)}</td><td>${statusPill(r.status)}</td><td><button class="btn sm primary" onclick="demo('Thibitisha refund')">Thibitisha</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="muted" style="margin-top:10px">Kweli: <code>refundOrder</code>, <code>adminResolveDispute</code>, <code>walletAdjust</code> (admin+MFA), <code>withdrawalResolve</code> (dual approval inapurushwa). <code>refunds</code> collection: browser write if false — server pekee.</p>
+  </div>`;
+};
+
+R.subscriptions = function () {
+  return `
+  <div class="grid cols-2">
+    <div class="card"><h3>Vifurushi na bei <span class="section-mark">SAMPLE</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Bei</th><th>Muda</th><th>Wanachama</th><th></th></tr></thead><tbody>
+        ${SAMPLE.subscriptions.map(s=>`<tr><td><b>${esc(s.plan)}</b></td><td class="money">${money(s.price)}</td><td class="muted">${esc(s.period)}</td><td>${s.active}</td><td><button class="btn sm" onclick="demo('Badilika ${esc(s.plan)}')">Badilika</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="note red" style="margin-top:10px"><b>Gap muhimu:</b> Bei za subscription zimekodheshwa kwenye <code>functions/pricing-core.js</code> (<code>SUBSCRIPTION_PRICES</code>). Hakuna admin API/UI ya kusimamia plan za subscription au kuzibadilisha bei. Admin anaweza tu kuwasha/kuzima ada kupitia <code>fees.subscription</code>.</div>
+    </div>
+    <div class="card"><h3>Wanachama wa sasa <span class="section-mark">SAMPLE</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>Mtumiaji</th><th>Plan</th><th>Halijo</th><th>Hali</th></tr></thead><tbody>
+        ${SAMPLE.subscribers.map(s=>`<tr><td><div class="row"><div class="avatar-sm">${esc(s.name.split(' ').map(x=>x[0]).join('').slice(0,2))}</div><div><b>${esc(s.name)}</b><br><code>${esc(s.uid)}</code></div></div></td><td>${esc(s.plan)}</td><td class="muted">${esc(s.until)}</td><td>${statusPill(s.status)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="note" style="margin-top:10px">Kweli: <code>entitlementGrant</code> (server) huamsha <code>users.isSubscribed</code> baada ya kuthibitisha malipo ya PesaPal. Hakuna admin dashboard ya subscriptions.</div>
+    </div>
+  </div>`;
+};
+
+R.payments = function () {
+  return `
+  <div class="grid cols-3">
+    <div class="card"><h3>Njia za malipo</h3><div class="stack">
+      ${SAMPLE.paymentMethods.map(m=>`<div class="row" style="justify-content:space-between"><div><b>${esc(m.name)}</b><div class="muted">${esc(m.kind)}</div></div><button class="toggle ${m.status?'on':''}" role="switch" aria-checked="${m.status}" aria-label="${esc(m.name)}" onclick="demo('Badilika njia ya malipo ${esc(m.name)}')"></button></div>`).join('')}
+    </div></div>
+    <div class="card"><h3>Escrow &amp; SokoPay</h3><div class="kv">
+      <dt>Escrow holds</dt><dd>23 (TSh 6.14M)</dd>
+      <dt>Auto-release</dt><dd>saa 168</dd>
+      <dt>Dispute window</dt><dd>saa 72</dd>
+      <dt>Delivery code TTL</dt><dd>saa 168</dd>
+      <dt>Dual approval</dt><dd>TSh 500,000</dd>
+    </div><div class="divider"></div><button class="btn" onclick="demo('Badilika sera ya escrow')">Badilika sera</button></div>
+    <div class="card"><h3>Uthibitishaji wa malipo</h3><div class="stack">
+      <div class="row" style="justify-content:space-between"><span>PesaPal</span>${pill('Imesanidiwa','green')}</div>
+      <div class="row" style="justify-content:space-between"><span>IPN URL</span>${pill('Imesanidiwa','green')}</div>
+      <div class="row" style="justify-content:space-between"><span>Cloudinary (signed)</span>${pill('Imesanidiwa','green')}</div>
+      <div class="row" style="justify-content:space-between"><span>Push (FCM)</span>${pill('Haijawashwa','gold')}</div>
+    </div><div class="divider"></div><p class="muted">Hii ni sehemu ya <code>adminSetupStatus</code> (read-only, boolean pekee — hakuna siri).</p></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Miamala ya SokoPay <span class="section-mark">SAMPLE</span></h3>
+    <div class="table-wrap"><table><thead><tr><th>ID</th><th>Aina</th><th>Oda</th><th>Kiasi</th><th>Fee</th><th>Hali</th><th>Wakati</th></tr></thead><tbody>
+      ${SAMPLE.transactions.map(t=>`<tr><td><code>${esc(t.id)}</code></td><td>${pill(t.type,'blue')}</td><td><code>${esc(t.order)}</code></td><td class="money">${money(t.amount)}</td><td class="money">${money(t.fee)}</td><td>${statusPill(t.status)}</td><td class="muted">${esc(t.at)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="muted" style="margin-top:10px">Kweli: <code>sokopay_core_transactions</code> inasomwa na admin tu; <code>sokopayReleaseLink</code> / <code>escrowRelease</code> ni server-only.</p>
+  </div>`;
+};
+
+R.reports = function () {
+  return `
+  <div class="card"><h3>Ripoti na malalamiko <span class="section-mark">SAMPLE</span></h3>
+    <div class="table-wrap"><table><thead><tr><th>ID</th><th>Aina</th><th>Lengo</th><th>Sababu</th><th>Hali</th><th>Tarehe</th><th></th></tr></thead><tbody>
+      ${SAMPLE.reports.map(r=>`<tr><td><code>${esc(r.id)}</code></td><td>${pill(r.type,'blue')}</td><td><code>${esc(r.target)}</code></td><td>${esc(r.reason)}</td><td>${statusPill(r.status)}</td><td class="muted">${esc(r.at)}</td><td><button class="btn sm" onclick="demo('Fungua ${esc(r.id)}')">Fungua</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="muted" style="margin-top:10px">Kweli: <code>listing_reports</code>, <code>chatReports</code>, <code>story_reports</code>, <code>live_reports</code>, <code>support_requests</code>. Zote zinasomwa na admin; baadhi zinahitaji callable za server. Hakuna dashboard ya analytics ya reports kwenye portal.</p>
+  </div>
+  <div class="grid cols-2" style="margin-top:14px">
+    <div class="card"><h3>Support requests</h3>
+      <div class="stack">${['SR-9F2KQ1','SR-7H3MZA','SR-2QW8PL'].map((r,i)=>`<div class="row" style="justify-content:space-between"><div><b>${r}</b><div class="muted">${['Malipo yameshindikana','Akaunti imefungwa','Kuongeza bidhaa'] [i]}</div></div>${pill(['in_progress','open','open'][i], ['blue','open','open'][i])}</div>`).join('')}</div>
+      <div class="note" style="margin-top:10px">Support Admin anaweza kusoma na kujibu maombi kupitia <code>130-support-center.js</code> (rulas: <code>support.read</code>/<code>support.manage</code>).</div>
+    </div>
+    <div class="card"><h3>Analytics za biashara</h3>
+      <div class="kv"><dt>Search logs (siku 7)</dt><dd>12,480</dd><dt>Zero-result searches</dt><dd>812</dd><dt>Search→click</dt><dd>38%</dd><dt>Ads impressions</dt><dd>214,000</dd></div>
+      <div class="divider"></div>
+      <div class="note red"><b>Gap:</b> Hakuna analytics dashboard kamili kwenye portal. Data zipo kwenye <code>search_logs</code>, <code>platform_stats</code>, <code>finance_reconcile_reports</code>, <code>adDeliveryMetrics</code> — zinatupwa na <code>adminMoneyWatch</code> na search insights, lakini hakuna sehemu moja ya "business analytics".</div>
+    </div>
+  </div>`;
+};
+
+R.security = function () {
+  return `
+  <div class="grid cols-2">
+    <div class="card"><h3>Matukio ya usalama <span class="section-mark">SAMPLE</span></h3>
+      <div class="table-wrap"><table><thead><tr><th>Tukio</th><th>Aliyefanya</th><th>Maelezo</th><th>Wakati</th></tr></thead><tbody>
+        ${SAMPLE.security.map(s=>`<tr><td>${pill(s.kind, s.kind.includes('DENIED')?'red':'blue')}</td><td><code>${esc(s.who)}</code></td><td class="muted">${esc(s.detail)}</td><td class="muted">${esc(s.at)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <p class="muted" style="margin-top:10px"><code>security_events</code>: browser write if false — server pekee. Inasomwa na admin tu.</p>
+    </div>
+    <div class="card"><h3>Hali ya usalama</h3>
+      <div class="stack">
+        <div class="row" style="justify-content:space-between"><span>MFA (TOTP) kwa admin</span>${pill('Inahitajika','green')}</div>
+        <div class="row" style="justify-content:space-between"><span>MFA kwa vitendo vya fedha</span>${pill('Inathibitishwa server','green')}</div>
+        <div class="row" style="justify-content:space-between"><span>Rate limits (financial 10/min)</span>${pill('Hai','green')}</div>
+        <div class="row" style="justify-content:space-between"><span>Session expiry (8h / 20m idle)</span>${pill('Kwenye portal','green')}</div>
+        <div class="row" style="justify-content:space-between"><span>App Check enforcement</span>${pill('Inaweza kuwashwa','gold')}</div>
+      </div>
+      <div class="divider"></div>
+      <div class="note">Kila kitendo nyeti: sababu + audit + (MFA kwa fedha/roles). Deniali zinarekodiwa kama <code>security_events</code> na <code>audit_events</code>.</div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>Kumbukumbu za ukaguzi (admin_audit_log) <span class="section-mark">SAMPLE</span></h3>
+    <div class="table-wrap"><table><thead><tr><th>Wakati</th><th>Kitendo</th><th>Aliyefanya</th><th>Lengo</th><th>Sababu</th></tr></thead><tbody>
+      ${SAMPLE.audit.map(a=>`<tr><td class="muted">${esc(a.at)}</td><td><b>${esc(a.action)}</b></td><td><code>${esc(a.actor)}</code></td><td class="muted">${esc(a.target)}</td><td>${esc(a.reason)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="muted" style="margin-top:10px">Append-only: <code>allow update, delete: if false</code>. Browser write pekee kwa <code>mod_*</code>/<code>promo_*</code> yenye schemma imara (SokoHuru fallback).</p>
+  </div>`;
+};
+
+R.settings = function () {
+  const flagRows = SAMPLE.featureFlags.map(f=>`<div class="row" style="justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line-2)"><div><b>${esc(f.label)}</b><div class="muted">${esc(f.desc)}</div></div><button class="toggle ${f.on?'on':''}" role="switch" aria-checked="${f.on}" aria-label="${esc(f.label)}" onclick="demo('Badilika flag ${esc(f.key)}')"></button></div>`).join('');
+  const moduleRows = SAMPLE.modules.map(m=>`<div class="row" style="justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line-2)"><div><b>${esc(m.label)}</b></div><button class="toggle ${m.on?'on':''}" role="switch" aria-checked="${m.on}" aria-label="${esc(m.label)}" onclick="demo('Badilika moduli ${esc(m.key)}')"></button></div>`).join('');
+  return `
+  <div class="banner"><span class="tag">PREVIEW</span><div><b>Mipangilio ya mfumo (system/config, system/launch, system/promotion_packages).</b><br><span>Kweli: <code>system/config</code> — Super Admin pekee, stempu <code>lastChangedBy</code>, na trigger <code>systemConfigAudit</code> inakiliwa kwenye audit. <code>system/launch</code> — Super Admin pekee.</span></div></div>
+  <div class="grid cols-2">
+    <div class="card"><h3>Feature flags (system/launch)</h3>${flagRows}
+      <div class="note" style="margin-top:10px">Server inathibitisha kila flag kwenye <code>functions/launch-gates.js</code> — browser haiwezi kuonyesha tu. Fail-safe: deployment yenye <code>system/launch</code> zima za pesa = OFF.</div>
+    </div>
+    <div class="card"><h3>Moduli za mfumo</h3>${moduleRows}
+      <div class="divider"></div>
+      <h4 style="font-size:13px;margin-bottom:6px">Sera ya malipo</h4>
+      <div class="kv"><dt>Dual approval threshold</dt><dd>TSh 500,000</dd><dt>Pilot max payment</dt><dd>TSh 1,000,000</dd><dt>Pilot max withdrawal</dt><dd>TSh 500,000</dd></div>
+      <div class="divider"></div>
+      <div class="row"><button class="btn" onclick="demo('Hifadhi mipangilio')">Hifadhi mipangilio</button><button class="btn ghost" onclick="demo('Anza upya')">Anza upya</button></div>
+    </div>
+  </div>
+  <div class="grid cols-2" style="margin-top:14px">
+    <div class="card"><h3>Arifa na mimeto</h3>
+      <div class="field"><label>Kichwa cha tangazo</label><input value="SokoHai — soko la kisasa"></div>
+      <div class="field"><label>Maelezo</label><textarea rows="3">Tuma arifa kwa watumiaji wote kuhusu mabadiliko ya mfumo.</textarea></div>
+      <button class="btn primary" onclick="demo('Tuma arifa')">Tuma arifa</button>
+    </div>
+    <div class="card"><h3>Integrations</h3>
+      <div class="kv"><dt>PesaPal</dt><dd>Imesanidiwa (sandbox/live)</dd><dt>Cloudinary</dt><dd>Imesanidiwa</dd><dt>FCM push</dt><dd>SKH_PUSH_ENABLED=1</dd><dt>App Check</dt><dd>APP_CHECK_ENFORCE=true</dd></div>
+      <div class="divider"></div>
+      <div class="note">Hizi ni mazingira ya server (functions/.env) — siyo kwenye Git. <code>adminSetupStatus</code> huonyesha boolean pekee.</div>
+    </div>
+  </div>`;
+};
+
+/* ============================================================
+   ROUTER
+   ============================================================ */
+function nav() {
+  $('#nav').innerHTML = NAV.map(g => {
+    const items = g.items.filter(([key]) => can(SECTION_PERMS[key]));
+    if (!items.length) return '';
+    return `<div class="nav-g"><span>${esc(g.group)}</span>${items.map(([key,label,ic]) => {
+      const badge = { reports:3, finance:2, users:1, promotions:1, posts:2 }[key];
+      return `<button data-sec="${key}" ${key===CURRENT?'aria-current="page"':''}><span class="ic">${ic}</span><span>${esc(label)}</span>${badge?`<span class="badge">${badge}</span>`:''}</button>`;
+    }).join('')}</div>`;
+  }).join('');
+}
+function render(key) {
+  const fn = R[key] || R.overview;
+  $('#view').innerHTML = fn();
+  const t = TITLES[key] || TITLES.overview;
+  $('#crumbTitle').textContent = t[0];
+  $('#crumbSub').textContent = ' · ' + t[1];
+  window.scrollTo({ top: 0 });
+}
+let CURRENT = 'overview';
+function go(key) {
+  if (!(key in R)) return;
+  if (!can(SECTION_PERMS[key])) { toast(`<b>Preview:</b> nafasi hii hairuhusu sehemu ya ${TITLES[key][0]}.`, 'err'); return; }
+  CURRENT = key;
+  try { history.replaceState(null, '', '#' + key); } catch (e) {}
+  nav(); render(key);
+  document.body.classList.remove('nav-open');
+  $('#view').focus({ preventScroll: true });
+}
+function init() {
+  nav();
+  const hash = (location.hash || '').slice(1);
+  const start = hash && R[hash] && can(SECTION_PERMS[hash]) ? hash : 'overview';
+  CURRENT = start; render(start);
+  $('#nav').addEventListener('click', e => { const b = e.target.closest('[data-sec]'); if (b) go(b.getAttribute('data-sec')); });
+  $('#menuBtn').addEventListener('click', () => document.body.classList.toggle('nav-open'));
+  $('#sidebar').addEventListener('click', e => { if (e.target === $('#sidebar')) document.body.classList.remove('nav-open'); });
+  $('#roleSelect').addEventListener('change', e => {
+    ROLE = e.target.value;
+    const label = e.target.options[e.target.selectedIndex].text;
+    $('#meAvatar').textContent = ROLE==='superAdmin'?'SA':ROLE.split('').map(c=>c[0]).join('').slice(0,2).toUpperCase();
+    toast(`<b>Preview:</b> unachagua kama <b>${esc(label)}</b>. Sehemu zinazochujwa.`);
+    nav();
+    if (!can(SECTION_PERMS[CURRENT])) go('overview'); else render(CURRENT);
+  });
+  $('#notifBtn').addEventListener('click', () => toast('<b>Preview:</b> arifa 3 zinazosubiri (sample).'));
+  $('#globalSearch').addEventListener('keydown', e => { if (e.key === 'Enter') toast(`<b>Preview:</b> utafutaji wa "${esc(e.target.value)}" haujaendeshwa.`); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+</script>
+</body>
+</html>
