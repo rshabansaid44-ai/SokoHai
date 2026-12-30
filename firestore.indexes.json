@@ -11,8 +11,9 @@
     {
      "fieldPath": "createdAt",
      "order": "ASCENDING"
-    }
-   ]
+    },
+    { "collectionGroup": "coupon_redemptions", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "code", "order": "ASCENDING" }, { "fieldPath": "status", "order": "ASCENDING" } ] }
+  ]
   },
   {
    "collectionGroup": "sales",

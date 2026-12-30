@@ -10,7 +10,7 @@
  *
  * Roles
  *   superAdmin : claim superAdmin:true, or a VERIFIED email in SUPER_ADMIN_EMAILS
- *                (falls back to ADMIN_EMAILS when SUPER_ADMIN_EMAILS is unset).
+ *                (no fallback to ADMIN_EMAILS; authz.js is the single source).
  *   admin      : claim admin:true / role:'admin', or a VERIFIED email in ADMIN_EMAILS.
  *   Only a superAdmin can grant or remove admin rights.
  */
@@ -37,8 +37,38 @@ function verifiedEmail(req) {
 // [SRV-09] the policy lives in authz.js (same rules as before); kept as local names for this module.
 function isSuperAdmin(req) { return !!(req && req.auth) && authz.isSuperAdmin(req); }
 function isAdmin(req) { return !!(req && req.auth) && authz.isAdmin(req); }
+/* [SECURITY HARDENING PHASE 1 2026-12-30 · F5]
+ * A callable must not trust a token that was issued before the account's refresh tokens were revoked
+ * (role downgrade, removal, suspension) or whose authorization epoch no longer matches the server record.
+ * Firestore Rules cannot call Auth, so rules rely on the epoch (authz_epochs/{uid}) instead. */
+async function assertNotRevoked(req, action, target) {
+    const uid = req.auth.uid;
+    const deny = async (why) => {
+        await recordDenied(req, action || 'SESSION_REVOKED', target, 'session');
+        throw new HttpsError('unauthenticated', 'Kikao kimebatilishwa (' + why + '). Ingia tena.');
+    };
+    let u = null;
+    try { u = await admin.auth().getUser(uid); } catch (e) { return deny('akaunti haipatikani'); }
+    if (u.disabled) return deny('akaunti imezimwa');
+    if (u.tokensValidAfterTime) {
+        // same granularity as Firebase verifyIdToken(checkRevoked): auth_time is in whole seconds
+        const validSince = Math.floor(Date.parse(u.tokensValidAfterTime) / 1000) * 1000;
+        const authTime = Number(tokenOf(req).auth_time || 0) * 1000;
+        if (authTime < validSince) return deny('token ya zamani');
+    }
+    const ep = await db().doc('authz_epochs/' + uid).get();
+    if (ep.exists) {
+        const want = Number((ep.data() || {}).epoch || 0);
+        if (Number(tokenOf(req).authzEpoch || -1) !== want) return deny('mamlaka imebadilishwa');
+    }
+}
+async function currentEpoch(uid) {
+    const ep = await db().doc('authz_epochs/' + uid).get();
+    return ep.exists ? Number((ep.data() || {}).epoch || 0) : null;
+}
 async function requireAdmin(req, permission, action, target) {
     if (!req || !req.auth) throw new HttpsError('unauthenticated', 'Login inahitajika.');
+    await assertNotRevoked(req, action, target);
     const allowed = permission ? authz.hasPermission(req, permission) : isAdmin(req);
     if (!allowed) {
         await recordDenied(req, action || 'ADMIN_ACTION_DENIED', target, permission || 'admin');
@@ -54,6 +84,7 @@ async function recordDenied(req, action, target, permission) {
 }
 async function requirePermission(req, permission, action, target) {
     if (!req || !req.auth) throw new HttpsError('unauthenticated', 'Login inahitajika.');
+    await assertNotRevoked(req, action, target);
     if (!authz.hasPermission(req, permission)) {
         await recordDenied(req, action || 'ADMIN_ACTION_DENIED', target, permission);
         throw new HttpsError('permission-denied', 'Huna ruhusa ya kufanya hatua hii.');
@@ -62,6 +93,7 @@ async function requirePermission(req, permission, action, target) {
 }
 async function requireSuperAdmin(req, action, target) {
     if (!req || !req.auth) throw new HttpsError('unauthenticated', 'Login inahitajika.');
+    await assertNotRevoked(req, action, target);
     if (!isSuperAdmin(req)) {
         await recordDenied(req, action || 'SUPER_ADMIN_ACTION_DENIED', target, 'superAdmin');
         throw new HttpsError('permission-denied', 'Super Admin pekee.');
@@ -69,6 +101,7 @@ async function requireSuperAdmin(req, action, target) {
     return req.auth;
 }
 async function requireMfa(req, action, target) {
+    if (req && req.auth) await assertNotRevoked(req, action, target);
     const secondFactor = tokenOf(req).firebase && tokenOf(req).firebase.sign_in_second_factor;
     if (typeof secondFactor === 'string' && secondFactor.length > 0) return req.auth;
     await recordDenied(req, action || 'ADMIN_MFA_REQUIRED', target, 'mfa');
@@ -127,6 +160,28 @@ async function mergeClaims(uid, patch) {
     await admin.auth().setCustomUserClaims(uid, claims);
     return claims;
 }
+/* [SECURITY HARDENING PHASE 1 2026-12-30 · F6]
+ * Every role/claims change is preceded by a server-written audit record (result 'pending').
+ * If the claim write or the completion of the audit fails, the previous claims are restored and the
+ * record is marked 'failed' (compensation). If the audit cannot even be written, nothing changes.
+ * Auth and Firestore cannot share a transaction, so a crash between steps leaves a 'pending' record
+ * that the reconciliation query (result == 'pending', action ROLE_*) lists for the owner. */
+async function auditedClaimChange(req, action, uid, target, patch, details) {
+    const auditRef = db().collection('admin_audit_log').doc();
+    const before = ((await admin.auth().getUser(uid)).customClaims) || {};
+    await auditRef.set(auditEntry(req, action, target, Object.assign({ phase: 'pending' }, details || {}), 'pending'));
+    let claims = null;
+    try {
+        claims = await mergeClaims(uid, patch);
+        await auditRef.update({ result: 'success', completedAt: new Date().toISOString() });
+    } catch (e) {
+        try { await admin.auth().setCustomUserClaims(uid, before); } catch (_) { /* reconciliation will show the pending record */ }
+        await auditRef.update({ result: 'failed', failedAt: new Date().toISOString(), error: String((e && e.message) || e).slice(0, 200) }).catch(() => {});
+        throw new HttpsError('internal', 'Mabadiliko ya mamlaka yameshindwa na yamerudishwa nyuma. Jaribu tena.');
+    }
+    return claims;
+}
+
 async function notify(userId, title, body, type) {
     try {
         await db().collection('notifications').add({ userId, title, body, type: type || 'admin', createdAt: new Date().toISOString(), read: false });
@@ -256,6 +311,11 @@ const adminSetAccountStatus = onCall({ region: REGION }, async (req) => {
     // Only a super admin may suspend another admin.
     let target = null;
     try { target = await admin.auth().getUser(uid); } catch (e) { target = null; }
+    // [OWNER 2026-12-29] the owner (verified address in SUPER_ADMIN_EMAILS) cannot be suspended by anyone; it would lock the system out.
+    if (status === 'suspended' && target && target.emailVerified === true && emailsFrom('SUPER_ADMIN_EMAILS').indexOf(String(target.email || '').toLowerCase()) !== -1) {
+        await recordDenied(req, 'OWNER_SUSPEND_DENIED', { kind: 'user', uid }, 'superAdmin');
+        throw new HttpsError('failed-precondition', 'Akaunti ya Owner (SUPER_ADMIN_EMAILS) haiwezi kusimamishwa.');
+    }
     const tc = (target && target.customClaims) || {};
     if ((tc.admin || tc.superAdmin || authz.ADMIN_ROLE_PERMISSIONS[tc.role] || tc.role === 'admin') && !isSuperAdmin(req)) {
         await recordDenied(req, 'ADMIN_ACCOUNT_STATUS_CHANGE_DENIED', { kind: 'user', uid }, 'superAdmin');
@@ -304,12 +364,15 @@ const adminSetRole = onCall({ region: REGION }, async (req) => {
     let target;
     try { target = await admin.auth().getUser(uid); } catch (e) { throw new HttpsError('not-found', 'Akaunti ya Auth haipatikani.'); }
     const beforeRole = (target.customClaims && (target.customClaims.role || (target.customClaims.superAdmin ? 'superAdmin' : null))) || null;
+    // [OWNER 2026-12-29] the owner (a VERIFIED address in SUPER_ADMIN_EMAILS) holds Super Admin by server configuration,
+    // not by claim. Its role can never be lowered by another account, whatever claims it carries.
+    const configSuper = !!(target.emailVerified === true && String(target.email || '') && emailsFrom('SUPER_ADMIN_EMAILS').indexOf(String(target.email).toLowerCase()) !== -1);
+    if (configSuper && role !== 'superAdmin') {
+        await recordDenied(req, 'ROLE_SUPER_CONFIG_DENIED', { kind: 'user', uid }, 'superAdmin');
+        throw new HttpsError('failed-precondition', 'Super Admin wa usanidi wa server (SUPER_ADMIN_EMAILS) hawezi kuondolewa hapa.');
+    }
     if (beforeRole === 'superAdmin' && role !== 'superAdmin') {
         // [CONTROL-PLANE] authority of a Super Admin is removed only when another Super Admin remains
-        if (emailsFrom('SUPER_ADMIN_EMAILS').indexOf(String(target.email || '').toLowerCase()) !== -1) {
-            await recordDenied(req, 'ROLE_SUPER_CONFIG_DENIED', { kind: 'user', uid }, 'superAdmin');
-            throw new HttpsError('failed-precondition', 'Super Admin wa usanidi wa server (SUPER_ADMIN_EMAILS) hawezi kuondolewa hapa.');
-        }
         let superCount = 0, pageToken;
         for (let page = 0; page < 10; page++) {
             const r = await admin.auth().listUsers(1000, pageToken);
@@ -325,13 +388,17 @@ const adminSetRole = onCall({ region: REGION }, async (req) => {
         await recordDenied(req, 'ROLE_UNVERIFIED_ACCOUNT_DENIED', { kind: 'user', uid }, 'verified-email');
         throw new HttpsError('failed-precondition', 'Email ya akaunti hii haijathibitishwa. Admin lazima awe na email iliyothibitishwa.');
     }
-    const claims = await mergeClaims(uid, {
+    // F5: the epoch moves forward on every role change, so a token issued before it is rejected by callables and rules.
+    const prevEpoch = (await currentEpoch(uid)) || 0;
+    const newEpoch = prevEpoch + 1;
+    const claims = await auditedClaimChange(req, 'ROLE_SET', uid, { kind: 'user', uid, email: target.email || null }, {
         admin: role === 'admin' || role === 'superAdmin' ? true : null,
         superAdmin: role === 'superAdmin' ? true : null,
-        role: role === 'none' ? null : role
-    });
+        role: role === 'none' ? null : role,
+        authzEpoch: newEpoch
+    }, { role, reason, before: beforeRole, after: role === 'none' ? null : role, epoch: newEpoch });
+    await db().doc('authz_epochs/' + uid).set({ epoch: newEpoch, updatedAt: new Date().toISOString(), by: req.auth.uid });
     await admin.auth().revokeRefreshTokens(uid); // the new role applies at next sign-in
-    await writeAudit(req, 'ROLE_SET', { kind: 'user', uid, email: target.email || null }, { role, reason, before: beforeRole, after: role === 'none' ? null : role });
     await securityEvent('ROLE_CHANGED', { uid, role, by: req.auth.uid });
     return { ok: true, claims };
 });
@@ -580,8 +647,9 @@ const adminActivateMyClaims = onCall({ region: REGION }, async (req) => {
     const have = tokenClaims(req);
     if (role !== 'admin' && role !== 'superAdmin') return { ok: true, changed: false, role };
     if (have.admin && (!superAdmin || have.superAdmin)) return { ok: true, changed: false, role };
-    const claims = await mergeClaims(uid, { admin: true, role, superAdmin: superAdmin ? true : null });
-    await writeAudit(req, 'ROLE_SELF_ACTIVATED', { kind: 'user', uid, email: tokenOf(req).email || null }, { role, source: 'server-config' });
+    const epoch = await currentEpoch(uid);
+    const claims = await auditedClaimChange(req, 'ROLE_SELF_ACTIVATED', uid, { kind: 'user', uid, email: tokenOf(req).email || null },
+        { admin: true, role, superAdmin: superAdmin ? true : null, authzEpoch: epoch }, { role, source: 'server-config', epoch });
     await securityEvent('ROLE_SELF_ACTIVATED', { uid, role });
     return { ok: true, changed: true, role, claims };
 });
@@ -617,9 +685,64 @@ const adminUserRole = onCall({ region: REGION }, async (req) => {
     };
 });
 
+
+/* [SECURITY HARDENING PHASE 1 2026-12-30 · F1] Promotion decision moved from the browser to the server.
+ * One transaction: request status + payment reference reservation + listing boost + audit record.
+ * finance.manage + MFA. The browser can no longer write promotion_requests, promotion_payment_refs or admin_audit_log. */
+const PROMO_PROVIDERS = ['mpesa', 'tigopesa', 'airtelmoney', 'halopesa', 'bank', 'pesapal_manual'];
+const adminPromotionDecide = onCall({ region: REGION }, async (req) => {
+    await requirePermission(req, 'finance.manage', 'PROMOTION_DECIDE', req.data && req.data.requestId);
+    await requireMfa(req, 'PROMOTION_DECIDE', req.data && req.data.requestId);
+    const d = req.data || {};
+    const reqId = cleanId(d.requestId, 'requestId');
+    const decision = String(d.decision || '');
+    if (['activate', 'reject'].indexOf(decision) === -1) throw new HttpsError('invalid-argument', 'decision: activate | reject');
+    const who = req.auth.uid, now = new Date().toISOString();
+    const reqRef = db().doc('promotion_requests/' + reqId);
+    if (decision === 'reject') {
+        const reason = requireReason(d.reason, 5);
+        await db().runTransaction(async (t) => {
+            const s = await t.get(reqRef);
+            if (!s.exists) throw new HttpsError('not-found', 'Ombi halipo.');
+            if ((s.data() || {}).status !== 'pending') throw new HttpsError('failed-precondition', 'Ombi hili si "pending" tena.');
+            t.update(reqRef, { status: 'rejected', verifiedBy: who, verifiedAt: now, rejectReason: reason });
+            t.set(db().doc('admin_audit_log/promo_' + reqId + '_reject'), auditEntry(req, 'PROMOTION_REJECTED', { kind: 'promotion_requests', id: reqId }, { reason }, 'success'));
+        });
+        return { ok: true, status: 'rejected' };
+    }
+    const provider = String(d.provider || '');
+    if (PROMO_PROVIDERS.indexOf(provider) === -1) throw new HttpsError('invalid-argument', 'Mtoa huduma si sahihi.');
+    const ref = String(d.paymentRef || '').trim().toUpperCase();
+    if (!/^[A-Z0-9-]{6,40}$/.test(ref)) throw new HttpsError('invalid-argument', 'Namba ya muamala si sahihi (herufi/namba 6-40).');
+    const note = String(d.note || 'Malipo yamethibitishwa kwenye rekodi rasmi').slice(0, 500);
+    const launch = await db().doc('system/launch').get();
+    if (!launch.exists || (launch.data() || {}).promotionsManual !== true) throw new HttpsError('failed-precondition', 'Matangazo ya kulipia yamezimwa (system/launch.promotionsManual).');
+    const refDoc = db().doc('promotion_payment_refs/' + provider + '_' + ref);
+    let expiresOut = null;
+    await db().runTransaction(async (t) => {
+        const s = await t.get(reqRef);
+        if (!s.exists) throw new HttpsError('not-found', 'Ombi halipo.');
+        const r = s.data() || {};
+        if (r.status !== 'pending') throw new HttpsError('failed-precondition', 'Ombi hili si "pending" tena.');
+        const used = await t.get(refDoc);
+        if (used.exists) throw new HttpsError('failed-precondition', 'Namba ya muamala imeshatumika.');
+        const prodRef = db().doc('products/' + r.productId);
+        const prod = await t.get(prodRef);
+        if (!prod.exists) throw new HttpsError('not-found', 'Tangazo halipo.');
+        const exp = new Date(Date.now() + Number(r.days) * 86400000).toISOString();
+        t.update(reqRef, { status: 'active', paymentRef: ref, paymentProvider: provider, verifiedBy: who, verifiedAt: now, activatedAt: now, expiresAt: exp });
+        expiresOut = exp;
+        t.set(refDoc, { requestId: reqId, amount: r.amount, verifiedBy: who, verifiedAt: now });
+        t.update(prodRef, { isBoosted: true, boostDays: r.days, boostedAt: now, boostExpiresAt: exp, boostPaidRef: reqId, boostPlacement: r.kind, lastChangedBy: who, lastChangedAt: now });
+        t.set(db().doc('admin_audit_log/promo_' + reqId + '_activate'), auditEntry(req, 'PROMOTION_ACTIVATED', { kind: 'promotion_requests', id: reqId },
+            { reason: note, productId: r.productId, amount: r.amount, paymentProvider: provider, paymentRef: ref }, 'success'));
+    });
+    return { ok: true, expiresAt: expiresOut };
+});
+
 module.exports = {
     adminApproveAgent, adminRejectAgent, adminSetAgentStatus, adminSetEscrowPolicy,
-    adminSetAccountStatus, adminSetRole, adminSetVerification, adminModerateListing,
+    adminSetAccountStatus, adminSetRole, adminSetVerification, adminModerateListing, adminPromotionDecide,
     adminAuditQuery, adminWhoAmI, adminSetTrustBadge, adminActivateMyClaims, adminUserRole,
-    _internal: { trustTransition, TRUST_BADGES, isAdmin, isSuperAdmin, writeAudit, auditEntry, securityEvent, userDocFor, requireReason, requireMfa, feeRequiredFor, requirePermission, requireAdmin, requireSuperAdmin }
+    _internal: { trustTransition, TRUST_BADGES, isAdmin, isSuperAdmin, writeAudit, auditEntry, securityEvent, userDocFor, requireReason, requireMfa, assertNotRevoked, feeRequiredFor, requirePermission, requireAdmin, requireSuperAdmin }
 };

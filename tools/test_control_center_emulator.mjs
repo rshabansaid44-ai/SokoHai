@@ -4,6 +4,7 @@
  * Checks: Super Admin only + MFA + reason + typed confirmation; module switches with recovery; maintenance and
  * lockdown refusals for every role; no data or audit deletion; Super Admin role guards; ADMIN_EMAILS never super.
  * Run: firebase emulators:exec --only firestore,auth --project demo-sokohai "node tools/test_control_center_emulator.mjs" */
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,7 @@ async function test(name, fn) {
   catch (e) { fail++; console.log('  FAIL ' + name + ': ' + (e && e.message)); }
 }
 const ok = (c, m) => { if (!c) throw new Error(m); };
+const eq = (a, b, m) => { if (a !== b) throw new Error((m || '') + ' (got ' + JSON.stringify(a) + ', want ' + JSON.stringify(b) + ')'); };
 const T = Date.now().toString(36);
 const MFA = { firebase: { sign_in_second_factor: 'phone' } };
 const who = {
@@ -63,6 +65,17 @@ async function main() {
   await test('ccOverview: anonymous and ordinary user refused', async () => {
     expectCode(await call('ccOverview', null, {}), 'unauthenticated');
     expectCode(await call('ccOverview', who.user, {}), 'permission-denied');
+  });
+  // [CONTROL CENTER 2026-12-29] partial state: mixed flags -> PARTIAL, a missing flag -> UNKNOWN (never a false ON)
+  await test('ccOverview: mixed flags of one module show PARTIAL; a missing flag shows UNKNOWN; all on shows ON', async () => {
+    const st = async (id) => ((await call('ccOverview', who.superAdmin, {})).data.modules.find(m => m.id === id) || {}).state;
+    await launchSet({ wallet: true, escrow: false, checkout: false });
+    eq(await st('financialSokoPay'), 'partial', 'mixed flags');
+    await launchSet({ wallet: true, escrow: true, checkout: true });
+    eq(await st('financialSokoPay'), 'on', 'all on');
+    await db.doc('system/launch').update({ escrow: admin.firestore.FieldValue.delete() });
+    eq(await st('financialSokoPay'), 'unknown', 'missing flag is unknown, not on');
+    await launchSet({ wallet: true, escrow: true, checkout: true });
   });
   await test('ccOverview: finance admin refused (Super Admin only)', async () => {
     expectCode(await call('ccOverview', who.finance, {}), 'permission-denied');
@@ -115,6 +128,15 @@ async function main() {
   await test('adminSetRole: missing typed UID confirmation refused (invalid-argument)', async () => {
     expectCode(await call('adminSetRole', who.superAdmin, { uid: targetUid, role: 'financeAdmin', reason: REASON }), 'invalid-argument');
     expectCode(await call('adminSetRole', who.superAdmin, { uid: targetUid, role: 'financeAdmin', reason: REASON, confirm: 'nobody' }), 'invalid-argument');
+  });
+  await test('self-promotion: finance admin cannot make THEMSELVES Super Admin (refused, no claim written)', async () => {
+    expectCode(await call('adminSetRole', who.finance, { uid: who.finance.uid, role: 'superAdmin', reason: REASON, confirm: who.finance.uid }), 'permission-denied');
+    expectCode(await call('adminSetRole', who.finance, { uid: who.finance.uid, role: 'financeAdmin', reason: REASON, confirm: who.finance.uid }), 'permission-denied');
+    const u = await admin.auth().getUser(who.finance.uid).catch(() => null);
+    ok(!u || !u.customClaims || u.customClaims.role !== 'superAdmin', 'no superAdmin claim was written for the self-promotion attempt');
+  });
+  await test('finance admin cannot grant superAdmin to ANOTHER user (permission-denied)', async () => {
+    expectCode(await call('adminSetRole', who.finance, { uid: targetUid, role: 'superAdmin', reason: REASON, confirm: targetUid }), 'permission-denied');
   });
   await test('adminSetRole: finance admin cannot grant Super Admin (permission-denied)', async () => {
     expectCode(await call('adminSetRole', who.finance, { uid: targetUid, role: 'superAdmin', reason: REASON, confirm: targetUid }), 'permission-denied');

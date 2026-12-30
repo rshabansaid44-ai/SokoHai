@@ -21,7 +21,12 @@ function check(r) {
   const boot = read('js/app/00-bootstrap.js', r); assert.deepEqual([...new Set(boot.match(KNOWN) || [])], [C], 'bootstrap fallback');
   // production hosts in the client config == server production origins
   const hosts = /production:\s*\{[\s\S]*?hosts:\s*(\[[^\]]*\])/.exec(read('js/00-config.js', r))[1];
-  assert.deepEqual(JSON.parse(hosts.replace(/'/g, '"')).map(h => 'https://' + h).sort(), prod.slice().sort(), 'client production hosts vs server PRODUCTION_ORIGINS');
+  // [ADMIN HOST 2026-12-30] admin.sokohai.com is a production client host (same Firebase project) but is deliberately
+  // NOT a PesaPal return origin: PRODUCTION_ORIGINS is the payment-return allowlist (anti open-redirect).
+  const clientHosts = JSON.parse(hosts.replace(/'/g, '"')).map(h => 'https://' + h);
+  assert.ok(clientHosts.includes('https://admin.sokohai.com'), 'admin host is an explicit production client host');
+  assert.ok(!prod.includes('https://admin.sokohai.com'), 'admin host must NOT become a payment return origin');
+  assert.deepEqual(clientHosts.filter(o => o !== 'https://admin.sokohai.com').sort(), prod.slice().sort(), 'client production hosts (minus admin) vs server PRODUCTION_ORIGINS');
   assert.ok(prod.includes(C), 'canonical is a production origin');
   return { C, prod, index: read('index.html', r) };
 }

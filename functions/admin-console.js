@@ -31,18 +31,22 @@ async function deny(req, action, target, permission) {
   await AA.securityEvent('ADMIN_PERMISSION_DENIED', { uid: uidOf(req), action, target: target || null, permission });
   throw new HttpsError('permission-denied', 'Huna ruhusa ya kufanya hatua hii.');
 }
+// [SECURITY HARDENING PHASE 1 · F5] every console gate also refuses revoked / stale tokens (AA.assertNotRevoked).
 async function needPerm(req, permission, action, target) {
   if (!req || !req.auth) throw new HttpsError('unauthenticated', 'Login inahitajika.');
+  await AA.assertNotRevoked(req, action, target);
   if (!authz.hasPermission(req, permission)) await deny(req, action, target, permission);
   return req.auth;
 }
 async function needAnyPerm(req, permissions, action, target) {
   if (!req || !req.auth) throw new HttpsError('unauthenticated', 'Login inahitajika.');
+  await AA.assertNotRevoked(req, action, target);
   if (!permissions.some(p => authz.hasPermission(req, p))) await deny(req, action, target, permissions.join('|'));
   return req.auth;
 }
 async function needSuper(req, action, target) {
   if (!req || !req.auth) throw new HttpsError('unauthenticated', 'Login inahitajika.');
+  await AA.assertNotRevoked(req, action, target);
   if (!authz.isSuperAdmin(req)) await deny(req, action, target, 'superAdmin');
   return req.auth;
 }
@@ -267,7 +271,15 @@ const adminFinanceOverview = onCall({ region: REGION }, async (req) => {
 
 function couponView(d) {
   const x = d.data() || {};
-  return Object.assign({ code: d.id }, safe(x, ['type', 'value', 'minOrderTSh', 'maxUses', 'usedCount', 'expiresAt', 'active', 'createdAt', 'createdBy', 'updatedAt']));
+  return Object.assign({ code: d.id }, safe(x, ['type', 'value', 'minOrderTSh', 'maxUses', 'usedCount', 'expiresAt', 'active', 'createdAt', 'createdBy', 'updatedAt', 'platformSharePct', 'sellerSharePct']));
+}
+// [COUPON 2026-12-29] Owner-set cost sharing per campaign: integers, both >= 0, sum exactly 100.
+function splitOf(d) {
+  const p = Number(d && d.platformSharePct), q = Number(d && d.sellerSharePct);
+  if (!Number.isInteger(p) || !Number.isInteger(q) || p < 0 || q < 0 || p + q !== 100) {
+    throw new HttpsError('invalid-argument', 'Asilimia lazima ziwe nambari kamili (0–100) na jumla yake iwe 100 (jukwaa + muuzaji).');
+  }
+  return { platformSharePct: p, sellerSharePct: q };
 }
 const adminCouponCreate = onCall({ region: REGION }, async (req) => {
   await needPerm(req, 'finance.manage', 'COUPON_CREATE');
@@ -291,8 +303,11 @@ const adminCouponCreate = onCall({ region: REGION }, async (req) => {
   const exp = Date.parse(expiresAt);
   if (!Number.isFinite(exp) || exp <= Date.now()) throw new HttpsError('invalid-argument', 'Tarehe ya mwisho lazima iwe baadaye.');
   const reason = AA.requireReason(d.reason, 10);
+  // Cost sharing is the Owner's decision: a campaign created without it stays unredeemable until the Super Admin sets it.
+  const unsetSplit = d.platformSharePct == null && d.sellerSharePct == null;
+  const split = unsetSplit ? { platformSharePct: null, sellerSharePct: null } : splitOf(d);
   const ref = db().collection('coupons').doc(code);
-  const entry = { type, value, minOrderTSh, maxUses, usedCount: 0, expiresAt: new Date(exp).toISOString(), active: true, createdAt: nowIso(), createdBy: req.auth.uid };
+  const entry = { type, value, minOrderTSh, maxUses, usedCount: 0, expiresAt: new Date(exp).toISOString(), active: true, createdAt: nowIso(), createdBy: req.auth.uid, platformSharePct: split.platformSharePct, sellerSharePct: split.sellerSharePct };
   await db().runTransaction(async (t) => {
     const s = await t.get(ref);
     if (s.exists) throw new HttpsError('already-exists', 'Kodi hili tayari lipo.');
@@ -327,6 +342,29 @@ const adminCouponSetActive = onCall({ region: REGION }, async (req) => {
   return { code, active };
 });
 
+
+// [COUPON 2026-12-29] Only the Super Admin (Owner) changes cost sharing; refused once the campaign has any redemption.
+const adminCouponSetSplit = onCall({ region: REGION }, async (req) => {
+  await AA.requireSuperAdmin(req, 'COUPON_SET_SPLIT');
+  await AA.requireMfa(req, 'COUPON_SET_SPLIT');
+  const d = req.data || {};
+  const code = str(d.code, 20, 'Kodi').toUpperCase();
+  const split = splitOf(d);
+  const reason = AA.requireReason(d.reason, 10);
+  if (String(d.confirm || '').trim().toUpperCase() !== code) throw new HttpsError('invalid-argument', 'Uthibitisho haujakamilika: andika kodi kwenye confirm.');
+  const ref = db().collection('coupons').doc(code);
+  const used = await db().collection('coupon_redemptions').where('code', '==', code).where('status', 'in', ['reserved', 'paid']).limit(1).get();
+  if (!used.empty) throw new HttpsError('failed-precondition', 'Kodi lina matumizi yaliyo hai; asilimia haziwezi kubadilishwa.');
+  await db().runTransaction(async (t) => {
+    const s = await t.get(ref);
+    if (!s.exists) throw new HttpsError('not-found', 'Kodi halipo.');
+    const before = { platformSharePct: (s.data() || {}).platformSharePct ?? null, sellerSharePct: (s.data() || {}).sellerSharePct ?? null };
+    t.update(ref, Object.assign({}, split, { updatedAt: nowIso(), updatedBy: req.auth.uid }));
+    await AA.writeAudit(req, 'COUPON_SET_SPLIT', { kind: 'coupons', id: code }, { reason, before, after: split }, t, 'success');
+  });
+  return { code, split };
+});
+
 /* Quote only: computes what a coupon WOULD discount. Writes nothing and does not mark a redemption. */
 const couponPreview = onCall({ region: REGION }, async (req) => {
   if (!req || !req.auth) throw new HttpsError('unauthenticated', 'Login inahitajika.');
@@ -341,7 +379,8 @@ const couponPreview = onCall({ region: REGION }, async (req) => {
   if (c.maxUses != null && (c.usedCount || 0) >= c.maxUses) return { valid: false, reason: 'exhausted' };
   if (subtotal < (c.minOrderTSh || 0)) return { valid: false, reason: 'min_order', minOrderTSh: c.minOrderTSh || 0 };
   const discountTSh = c.type === 'percent' ? Math.floor(subtotal * c.value / 100) : Math.min(c.value, subtotal);
-  return { valid: true, code, discountTSh, payableTSh: subtotal - discountTSh, note: 'Makadirio tu: punguzo halijatumika.' };
+  const platformTSh = Math.floor(discountTSh * Number(c.platformSharePct || 0) / 100);
+  return { valid: true, code, discountTSh, platformTSh, sellerTSh: discountTSh - platformTSh, payableTSh: subtotal - discountTSh, note: 'Makadirio tu: punguzo halijatumika. Hesabu rasmi inafanyika kwenye server wakati wa kuomba kodi kwenye oda.' };
 });
 
 /* ================= Module 7 — Subscription plans & billing (catalogue is code-defined today) ================= */
@@ -475,7 +514,7 @@ module.exports = {
   adminSellerProfile, adminSellerListings, adminSellerViolationAdd,
   adminReportsQueue, adminReportResolve, adminCategoriesCount,
   adminFinanceOverview,
-  adminCouponCreate, adminCouponList, adminCouponSetActive, couponPreview,
+  adminCouponCreate, adminCouponList, adminCouponSetActive, adminCouponSetSplit, couponPreview,
   adminSubscriptionPlans,
   adminDeliveryOverview, adminDeliveryList,
   adminFeatureFlagsGet, adminFeatureFlagSet, adminSystemHealth,

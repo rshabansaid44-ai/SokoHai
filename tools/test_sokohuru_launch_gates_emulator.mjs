@@ -26,7 +26,11 @@ try {
   ok(schedules.every(n => fns[n] && fns[n].__skhLaunchFeature && fns[n].__endpoint.scheduleTrigger), `all ${schedules.length} money/delivery schedules are gated`);
   const all = Object.keys(fns).filter(k => fns[k] && fns[k].__endpoint && fns[k].__endpoint.callableTrigger);
   // [ADMIN 2026-12-11] 167 -> 168: + adminActivateMyClaims (functions/admin-authority.js)
-  ok(all.length === 168 && all.every(k => fns[k].__skhLabel && fns[k].__skhLabel.name === k), '168 callables still exported and labelled (no export lost or duplicated)');
+  // [PHASE 1 FINAL 2026-12-30] 168 -> 208: admin, coupon, pricing, delivery-admin and control-center modules were added since this count.
+  // The four Control Center recovery callables are re-exported after the gates on purpose (they stay reachable during lockdown),
+  // so they are the only exports without a label. Every other export must still be labelled and unique.
+  const RECOVERY_UNGATED = new Set(['ccOverview', 'ccModuleSet', 'ccOverlaySet', 'ccRecoveryPlan']);
+  ok(all.length === 208 && all.every(k => RECOVERY_UNGATED.has(k) || (fns[k].__skhLabel && fns[k].__skhLabel.name === k)), '208 callables still exported and labelled (no export lost or duplicated)');
   const market = ['inventoryAdjust', 'adminModerateListing', 'commentsPublish', 'reviewsPublish', 'userCardSync', 'liveCreate'].filter(n => fns[n]);
   ok(market.length >= 4 && market.every(n => !fns[n].__skhLaunchFeature), 'marketplace callables (stock, moderation, comments, reviews, user cards) are NOT gated: ' + market.join(', '));
   ok(fns.sokopayAutoRelease.__endpoint.scheduleTrigger.schedule === '*/5 * * * *' && fns.sokopayAutoRelease.__endpoint.scheduleTrigger.timeZone === 'Africa/Dar_es_Salaam', 'gated schedule keeps its cron and time zone');

@@ -115,7 +115,9 @@ window.SOKOHAI_CONFIG = {
     FIREBASE_ENVIRONMENTS: {
         production: {
             projectId: 'sokonet-3b847',
-            hosts: ['sokohai.com', 'www.sokohai.com', 'sokohaicom.netlify.app', 'sokohaimarket.netlify.app']
+            // [ADMIN HOST 2026-12-30] admin.sokohai.com = the admin portal (netlify.toml serves /admin/ there).
+            // EXPLICIT host, same verified production project as the website. No wildcard: every host is listed.
+            hosts: ['sokohai.com', 'www.sokohai.com', 'admin.sokohai.com', 'sokohaicom.netlify.app', 'sokohaimarket.netlify.app']
         },
         staging: {
             hosts: ['sokohai-staging.netlify.app'],

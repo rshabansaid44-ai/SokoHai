@@ -9,6 +9,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 if (!process.env.FIRESTORE_EMULATOR_HOST) { console.error('BLOCKED: emulators zinahitajika.'); process.exit(2); }
 const PROJECT = process.env.GCLOUD_PROJECT || 'demo-sokohai';
@@ -36,11 +37,11 @@ const admin = require('firebase-admin'); const db = admin.firestore();
 let pass = 0, fail = 0;
 async function test(n, f) { try { await f(); pass++; console.log('  PASS ' + n); } catch (e) { fail++; console.log('  FAIL ' + n + ': ' + (e && e.message)); } }
 const ok = (c, m) => { if (!c) throw new Error(m); };
-async function call(name, uid, data, extra, raw) { try { return { ok: true, data: await fns[name].run({ data: data || {}, auth: uid ? { uid, token: Object.assign({ uid, email: uid + '@u.test', email_verified: true }, extra || {}) } : null, rawRequest: raw || { headers: {} } }) }; } catch (e) { return { ok: false, code: e && e.code, message: e && e.message }; } }
+async function call(name, uid, data, extra, raw) { try { return { ok: true, data: await fns[name].run({ data: data || {}, auth: uid ? { uid, token: Object.assign({ uid, email: uid + '@u.test', email_verified: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'totp' } }, extra || {}) } : null, rawRequest: raw || { headers: {} } }) }; } catch (e) { return { ok: false, code: e && e.code, message: e && e.message }; } }
 const T = Date.now().toString(36);
 const bal = async (u) => Number(((await db.doc('users/' + u).get()).data() || {}).walletBalance || 0);
 const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
-const A1 = { admin: true }, ADM1 = 'opsA' + T, ADM2 = 'opsB' + T;
+const A1 = { admin: true, role: 'financeAdmin' }, ADM1 = 'opsA' + T, ADM2 = 'opsB' + T;
 
 await test('A1 paid deposit, IPN lost, user never returned -> reconcile credits the wallet once', async () => {
   const u = 'ppU' + T; await db.doc('users/' + u).set({ uid: u, walletBalance: 0 });
@@ -130,7 +131,7 @@ await test('D1 adminMoneyWatch: admin only; shows open PesaPal + jobs', async ()
   const u = 'ppW' + T; await db.doc('users/' + u).set({ uid: u, walletBalance: 0 });
   await call('pesapalCheckout', u, { amount: 3000, orderTrackingId: 'REC4-' + T, purpose: 'deposit' });
   await db.doc('escrow_holds/ppinit_REC4-' + T).update({ createdAt: ago(30) });
-  const r = await call('adminMoneyWatch', ADM1, {}, A1); ok(r.ok, JSON.stringify(r));
+  const r = await call('adminMoneyWatch', ADM1, {}, { admin: true }); ok(r.ok, JSON.stringify(r));
   const pp = r.data.items.find(i => i.key === 'pesapal_open'); ok(pp && pp.rows.some(x => x.id === 'ppinit_REC4-' + T), JSON.stringify(pp));
   ok(r.data.jobs.pesapalReconcile && r.data.jobs.pesapalReconcile.lastRunAt, 'job info');
 });
@@ -147,7 +148,7 @@ await test('D3 clientErrorReport is rate limited (30 / hour / user)', async () =
 await test('E1 adminSetupStatus lists App Check, two-person threshold and search backfill (values, no secrets)', async () => {
   await db.doc('system/config').set({ withdrawals: { dualApprovalMin: 500000 } }, { merge: true });
   await db.collection('admin_audit_log').add({ action: 'SEARCH_BACKFILL', actorUid: ADM1, createdAt: new Date().toISOString() });
-  const r = await call('adminSetupStatus', ADM1, {}, A1); ok(r.ok, JSON.stringify(r));
+  const r = await call('adminSetupStatus', ADM1, {}, { admin: true }); ok(r.ok, JSON.stringify(r));
   const it = (k) => r.data.items.find(i => i.key === k) || {};
   ok(it('withdraw_dual').ok && /500,000/.test(it('withdraw_dual').value), JSON.stringify(it('withdraw_dual')));
   ok(it('search_backfill').ok === true, 'backfill'); ok('app_check' in Object.fromEntries(r.data.items.map(i => [i.key, 1])), 'app_check missing');

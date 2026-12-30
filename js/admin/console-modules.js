@@ -15,6 +15,21 @@ const I18N = {
   cm_err_precondition: ['This action cannot be completed in the current state.', 'Hatua hii haiwezi kukamilika kwa hali ya sasa.'],
   cm_err_generic: ['The request failed.', 'Ombi halikufanikiwa.'],
   cm_loading: ['Loading…', 'Inapakia…'], cm_working: ['Working…', 'Inafanya kazi…'], cm_done: ['Done. The change was recorded in the audit log.', 'Imekamilika. Mabadiliko yamerekodiwa kwenye kumbukumbu.'],
+  cm_split_col: ['Cost split (platform / seller)', 'Gawio (jukwaa / muuzaji)'], cm_split_unset: ['Not set: not redeemable', 'Haijawekwa: haiwezi kutumika'],
+  cm_split_h: ['Cost sharing per campaign (Owner / Super Admin only)', 'Gawio la gharama kwa kampeni (Owner / Super Admin pekee)'], cm_split_platform: ['Platform %', 'Jukwaa %'], cm_split_seller: ['Seller %', 'Muuzaji %'],
+  cm_split_set: ['Set split', 'Weka gawio'], cm_split_summary: ['Set {0} split: platform {1}% / seller {2}%.', 'Weka gawio la {0}: jukwaa {1}% / muuzaji {2}%.'],
+  cm_split_locked: ['Only the Super Admin (Owner) can set cost sharing.', 'Owner / Super Admin pekee ndiye anaweza kuweka gawio.'],
+  cm_coupon_note: ['Coupons redeem at checkout for products (Wallet and PesaPal). Services and negotiated orders are not eligible.', 'Kodi zinatumika wakati wa malipo kwa bidhaa (Wallet na PesaPal). Huduma na oda za majadiliano hazistahiki.'],
+  cm_plan_h: ['Plans (live, from system/pricing)', 'Mipango (ya sasa, kutoka system/pricing)'], cm_plan_price: ['Price (TSh)', 'Bei (TSh)'], cm_plan_period: ['Period', 'Kipindi'],
+  cm_plan_active: ['Active', 'Hai'], cm_plan_source: ['Source', 'Chanzo'], cm_plan_save: ['Save plan', 'Hifadhi mpango'], cm_plan_name: ['Plan name (A–Z and spaces)', 'Jina la mpango (A–Z na nafasi)'],
+  cm_plan_summary: ['Save plan {0}: TSh {1} per {2}, active {3}.', 'Hifadhi mpango {0}: TSh {1} kwa {2}, hai {3}.'], cm_plan_toggle: ['Set plan {0} active = {1}.', 'Weka mpango {0} hai = {1}.'],
+  cm_boost_h: ['Boost minimums (TSh)', 'Viwango vya chini vya boost (TSh)'], cm_boost_products: ['Products minimum', 'Kiwango cha chini bidhaa'], cm_boost_services: ['Services minimum', 'Kiwango cha chini huduma'],
+  cm_boost_save: ['Save boost minimums', 'Hifadhi viwango vya boost'], cm_boost_summary: ['Save boost minimums: products {0}, services {1}.', 'Hifadhi viwango vya boost: bidhaa {0}, huduma {1}.'],
+  cm_plans_readonly: ['Read-only: your role cannot change prices.', 'Kusoma tu: jukumu lako haliwezi kubadilisha bei.'],
+  cm_ride_pick: ['Select a delivery row to see details and actions.', 'Chagua safari kuona maelezo na vitendo.'], cm_ride_detail: ['Ride detail', 'Maelezo ya safari'],
+  cm_hold_on: ['Place hold', 'Weka hold'], cm_hold_off: ['Release hold', 'Ondoa hold'], cm_hold_summary: ['{0} admin hold on ride {1}.', '{0} hold ya admin kwenye safari {1}.'],
+  cm_prefer: ['Prefer driver', 'Pendelea dereva'], cm_driver_uid: ['Driver UID', 'UID ya dereva'], cm_prefer_summary: ['Prefer driver {0} for ride {1}.', 'Pendelea dereva {0} kwa safari {1}.'],
+  cm_hold_state: ['Admin hold', 'Hold ya admin'], cm_plan_form: ['Add or change a plan', 'Ongeza au badilisha mpango'],
   cm_reason_label: ['Reason (at least {0} characters, recorded in the audit log)', 'Sababu (angalau herufi {0}, itarekodiwa kwenye kumbukumbu)'],
   cm_reason_short: ['The reason must be at least {0} characters.', 'Sababu lazima iwe angalau herufi {0}.'],
   cm_confirm: ['Confirm', 'Thibitisha'], cm_cancel: ['Cancel', 'Ghairi'], cm_refresh: ['Refresh', 'Onyesha upya'],
@@ -359,7 +374,7 @@ MODULES.cmod = {
 };
 
 MODULES.ccoupons = {
-  note: 'Coupons are the only promotion mechanism. Quotes are estimates; checkout does not redeem coupons yet.',
+  note: 'Coupons are the only promotion mechanism. Redemption at checkout (Wallet and PesaPal) is server-computed; quotes are estimates.',
   start(ctx, body) {
     body.innerHTML = '<div class="cm-toolbar"><button type="button" class="ap-btn ap-btn--ghost cm-refresh"></button></div><div class="cm-list"></div><h2 class="ap-h2"></h2><form class="cm-form cm-quote"><input name="code" required maxlength="20" aria-label="code"><input name="subtotalTSh" type="number" min="1" required aria-label="subtotal"><button type="submit" class="ap-btn ap-btn--ghost"></button></form><div class="cm-quote-out"></div>' +
       (ctx.hasPerm('finance.manage') ? '<h2 class="ap-h2"></h2><form class="cm-form cm-create"><input name="code" required maxlength="20"><select name="type"><option>percent</option><option>fixed</option></select><input name="value" type="number" min="1" required><input name="minOrderTSh" type="number" min="0" value="0"><input name="maxUses" type="number" min="1"><input name="expiresAt" type="datetime-local" required><textarea name="reason" rows="2" maxlength="500" required></textarea><button type="submit" class="ap-btn"></button></form>' : '');
@@ -370,10 +385,12 @@ MODULES.ccoupons = {
     body.querySelector('.cm-quote input[name="subtotalTSh"]').placeholder = T('cm_subtotal');
     body.querySelectorAll('h2')[0].textContent = T('cm_quote_h');
     const list = body.querySelector('.cm-list');
+    let syncCoupons = null;
     const run = () => load(ctx, list, 'adminCouponList', { limit: 100 }, r => {
       const rows = r.coupons || [];
-      list.innerHTML = table([T('cm_code'), T('cm_type'), T('cm_value'), T('cm_min_order'), T('cm_uses'), T('cm_expires'), T('cm_active'), ''],
-        rows.map((c, i) => [esc(c.code), esc(c.type), esc(c.value), esc(c.minOrderTSh || 0), esc((c.usedCount || 0) + ' / ' + (c.maxUses == null ? '∞' : c.maxUses)), esc(c.expiresAt || '—'), esc(c.active ? 'yes' : 'no'),
+      if (syncCoupons) syncCoupons(rows);
+      list.innerHTML = table([T('cm_code'), T('cm_type'), T('cm_value'), T('cm_min_order'), T('cm_uses'), T('cm_expires'), T('cm_active'), T('cm_split_col'), ''],
+        rows.map((c, i) => [esc(c.code), esc(c.type), esc(c.value), esc(c.minOrderTSh || 0), esc((c.usedCount || 0) + ' / ' + (c.maxUses == null ? '∞' : c.maxUses)), esc(c.expiresAt || '—'), esc(c.active ? 'yes' : 'no'), esc(c.platformSharePct == null ? T('cm_split_unset') : c.platformSharePct + '% / ' + c.sellerSharePct + '%'),
           ctx.hasPerm('finance.manage') ? '<button type="button" class="ap-btn ap-btn--ghost ap-btn--sm" data-i="' + i + '">' + esc(c.active ? T('cm_deactivate') : T('cm_activate')) + '</button>' : ''
         ]), T('cm_no_coupons'));
       list.querySelectorAll('button[data-i]').forEach(b => b.addEventListener('click', () => {
@@ -409,31 +426,137 @@ MODULES.ccoupons = {
         });
       });
     }
+    // Cost sharing: Super Admin only (server enforces it too). Redemption refuses a campaign with no split.
+    if (ctx.hasPerm('*')) {
+      const sf = el('<form class="cm-form cm-split"><h2 class="ap-h2"></h2><p class="ap-small"></p><select name="code" required></select><input name="platformSharePct" type="number" min="0" max="100" step="1" required><output name="seller"></output><button type="submit" class="ap-btn ap-btn--sm"></button></form>');
+      sf.querySelector('h2').textContent = T('cm_split_h');
+      sf.querySelector('.ap-small').textContent = T('cm_split_locked');
+      sf.querySelector('input[name="platformSharePct"]').placeholder = T('cm_split_platform');
+      sf.querySelector('button').textContent = T('cm_split_set');
+      const syncSel = (rows) => { sf.querySelector('select[name="code"]').innerHTML = rows.map(c => '<option value="' + esc(c.code) + '">' + esc(c.code) + '</option>').join(''); };
+      const sellerOut = () => { const p = sf.platformSharePct.value; sf.seller.value = p === '' ? '' : String(100 - Number(p)); };
+      sf.platformSharePct.addEventListener('input', sellerOut);
+      sf.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = sf.code.value, p = Number(sf.platformSharePct.value), q = 100 - p;
+        if (!Number.isInteger(p) || p < 0 || p > 100) return;
+        confirmPanel(ctx, sf, T('cm_split_summary', code, p, q), 10, async (reason) => {
+          await ctx.call('adminCouponSetSplit', { code, platformSharePct: p, sellerSharePct: q, confirm: code, reason });
+          run();
+        });
+      });
+      body.appendChild(sf);
+      syncCoupons = syncSel;
+    }
     run();
   }
 };
 
 MODULES.cplans = {
-  note: 'Subscription prices are defined in functions/pricing-core.js (code change + deploy). They are shown here read-only; no price edits are offered in the portal.',
+  note: 'Prices come from system/pricing (live). Changes are audited, need MFA and a reason, and apply to new purchases.',
   start(ctx, body) {
-    body.innerHTML = '<div class="cm-list"></div>';
-    load(ctx, body.querySelector('.cm-list'), 'adminSubscriptionPlans', {}, r => {
-      body.querySelector('.cm-list').innerHTML = kv({ activeSubscribers: r.activeSubscribers, subscriptionFeeOn: r.subscriptionFeeOn, editable: r.editable }) +
-        table([ctx.tr('cm_plan'), ctx.tr('cm_details')], (r.plans || []).map(p => [esc(p.name || p.id || '—'), esc(Object.keys(p).filter(k => k !== 'name' && k !== 'id').map(k => k + ': ' + p[k]).join(' · '))]), ctx.tr('cm_empty'));
+    const T = ctx.tr, canEdit = ctx.hasPerm('finance.manage');
+    body.innerHTML = '<div class="cm-toolbar"><button type="button" class="ap-btn ap-btn--ghost cm-refresh"></button></div><div class="cm-list"></div>' +
+      (canEdit ? '<h2 class="ap-h2"></h2><form class="cm-form cm-plan"><input name="name" required maxlength="40" pattern="[A-Za-z][A-Za-z ]{1,38}[A-Za-z]"><input name="price" type="number" min="100" max="10000000" step="1" required><select name="period"><option value="month">month</option><option value="year">year</option></select><label><input type="checkbox" name="active" checked> <span></span></label><input name="reason" required maxlength="500"><button type="submit"></button></form>' +
+        '<h2 class="ap-h2"></h2><form class="cm-form cm-boost"><input name="productsMin" type="number" min="500" max="100000" step="1" required><input name="servicesMin" type="number" min="500" max="100000" step="1" required><input name="reason" required maxlength="500"><button type="submit"></button></form>'
+        : '<p class="ap-small"></p>');
+    body.querySelector('.cm-refresh').textContent = T('cm_refresh');
+    if (!canEdit) body.querySelector('.ap-small').textContent = T('cm_plans_readonly');
+    const list = body.querySelector('.cm-list');
+    let rows = [];
+    const run = () => load(ctx, list, 'adminPricingGet', {}, r => {
+      rows = Object.values(r.plans || {});
+      list.innerHTML = kv({ updatedAt: r.updatedAt || '—', boostSource: (r.boost || {}).source || '—' }) +
+        '<h2 class="ap-h2"></h2>' + table([T('cm_plan'), T('cm_plan_price'), T('cm_plan_period'), T('cm_plan_active'), T('cm_plan_source'), ''],
+          rows.map((p, i) => [esc(p.name), esc(p.price), esc(p.period), esc(p.active ? 'yes' : 'no'), esc(p.source),
+            canEdit ? '<button type="button" class="ap-btn ap-btn--ghost ap-btn--sm" data-i="' + i + '">' + esc(p.active ? T('cm_deactivate') : T('cm_activate')) + '</button>' : '']), T('cm_empty'));
+      list.querySelector('h2').textContent = T('cm_plan_h');
+      if (canEdit) list.querySelectorAll('button[data-i]').forEach(btn => btn.addEventListener('click', () => {
+        const p = rows[Number(btn.dataset.i)], next = !p.active;
+        confirmPanel(ctx, list, T('cm_plan_toggle', p.name, next ? 'true' : 'false'), 10, async (reason) => {
+          await ctx.call('adminPlanSetActive', { name: p.name, active: next, reason });
+          run();
+        });
+      }));
+      if (canEdit) {
+        const bf = body.querySelector('.cm-boost');
+        bf.productsMin.value = (r.boost || {}).productsMin || ''; bf.servicesMin.value = (r.boost || {}).servicesMin || '';
+      }
     });
+    if (canEdit) {
+      body.querySelector('.cm-plan').previousElementSibling.textContent = T('cm_plan_form');
+      body.querySelector('.cm-boost').previousElementSibling.textContent = T('cm_boost_h');
+      const pf = body.querySelector('.cm-plan');
+      pf.querySelector('input[name="name"]').placeholder = T('cm_plan_name');
+      pf.querySelector('input[name="price"]').placeholder = T('cm_plan_price');
+      pf.querySelector('input[name="reason"]').placeholder = T('cm_reason_label', 10);
+      pf.querySelector('label span').textContent = T('cm_plan_active');
+      pf.querySelector('button').textContent = T('cm_plan_save');
+      pf.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = pf.querySelector('[name="name"]').value.trim().toUpperCase().replace(/\s+/g, ' '), price = Number(pf.price.value), period = pf.period.value, active = pf.active.checked;
+        confirmPanel(ctx, pf, T('cm_plan_summary', name, price, period, active ? 'true' : 'false'), 10, async (reason) => {
+          await ctx.call('adminPlanUpsert', { name, price, period, active, reason });
+          pf.reset(); pf.active.checked = true; run();
+        });
+      });
+      const bf = body.querySelector('.cm-boost');
+      bf.productsMin.placeholder = T('cm_boost_products'); bf.servicesMin.placeholder = T('cm_boost_services');
+      bf.querySelector('input[name="reason"]').placeholder = T('cm_reason_label', 10);
+      bf.querySelector('button').textContent = T('cm_boost_save');
+      bf.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const productsMin = Number(bf.productsMin.value), servicesMin = Number(bf.servicesMin.value);
+        confirmPanel(ctx, bf, T('cm_boost_summary', productsMin, servicesMin), 10, async (reason) => {
+          await ctx.call('adminBoostConfigSet', { productsMin, servicesMin, reason });
+          run();
+        });
+      });
+    }
+    body.querySelector('.cm-refresh').addEventListener('click', run);
+    run();
   }
 };
 
 MODULES.cdelivery = {
-  note: 'Live delivery (ride_requests) counts and lists by status. Read-only; dispatch actions are not part of this portal yet.',
+  note: 'Live delivery (ride_requests): counts, lists, and per-ride detail. Admin hold and prefer-driver are audited and need a reason.',
   start(ctx, body) {
-    body.innerHTML = '<div class="cm-toolbar"><select class="cm-status" aria-label="' + esc(ctx.tr('cm_status')) + '">' + RIDE_STATUS_OPTIONS.map(s => '<option>' + esc(s) + '</option>').join('') + '</select><button type="button" class="ap-btn ap-btn--ghost cm-refresh"></button></div><div class="cm-counts"></div><div class="cm-list"></div>';
-    body.querySelector('.cm-refresh').textContent = ctx.tr('cm_refresh');
-    const counts = body.querySelector('.cm-counts'), list = body.querySelector('.cm-list');
+    const T = ctx.tr, canAct = ctx.hasPerm('marketplace.manage');
+    body.innerHTML = '<div class="cm-toolbar"><select class="cm-status" aria-label="' + esc(T('cm_status')) + '">' + RIDE_STATUS_OPTIONS.map(s => '<option>' + esc(s) + '</option>').join('') + '</select><button type="button" class="ap-btn ap-btn--ghost cm-refresh"></button></div><div class="cm-counts"></div><div class="cm-list"></div><h2 class="ap-h2"></h2><div class="cm-detail"></div>';
+    body.querySelector('.cm-refresh').textContent = T('cm_refresh');
+    body.querySelector('h2').textContent = T('cm_ride_detail');
+    const counts = body.querySelector('.cm-counts'), list = body.querySelector('.cm-list'), detail = body.querySelector('.cm-detail');
+    detail.innerHTML = '<p class="ap-empty"></p>'; detail.querySelector('p').textContent = T('cm_ride_pick');
     const runCounts = () => load(ctx, counts, 'adminDeliveryOverview', {}, r => { counts.innerHTML = kv(r.counts || {}); });
+    const showRide = (id) => load(ctx, detail, 'adminDeliveryDetail', { rideId: id }, r => {
+      const ride = r.ride || {};
+      const holdOn = !!(ride.adminHold && ride.adminHold.active);
+      detail.innerHTML = kv(Object.assign({}, ride, { adminHold: holdOn ? 'on' : 'off' })) +
+        (canAct ? '<div class="cm-actions"><button type="button" class="ap-btn ap-btn--sm cm-hold"></button></div>' +
+          '<form class="cm-form cm-prefer"><input name="driverId" required maxlength="128"><input name="reason" required maxlength="500"><button type="submit"></button></form>' : '');
+      if (!canAct) return;
+      const hb = detail.querySelector('.cm-hold');
+      hb.textContent = holdOn ? T('cm_hold_off') : T('cm_hold_on');
+      hb.addEventListener('click', () => confirmPanel(ctx, detail, T('cm_hold_summary', holdOn ? T('cm_hold_off') : T('cm_hold_on'), id), 10, async (reason) => {
+        await ctx.call('adminDeliveryHold', { rideId: id, hold: !holdOn, reason });
+        showRide(id);
+      }));
+      const pf = detail.querySelector('.cm-prefer');
+      pf.driverId.placeholder = T('cm_driver_uid'); pf.reason.placeholder = T('cm_reason_label', 10); pf.querySelector('button').textContent = T('cm_prefer');
+      pf.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const driverId = pf.driverId.value.trim();
+        confirmPanel(ctx, pf, T('cm_prefer_summary', driverId, id), 10, async (reason) => {
+          await ctx.call('adminDeliveryPreferDriver', { rideId: id, driverId, reason });
+          showRide(id);
+        });
+      });
+    });
     const runList = () => load(ctx, list, 'adminDeliveryList', { status: body.querySelector('.cm-status').value, limit: 50 }, r => {
-      list.innerHTML = table([ctx.tr('cm_order'), ctx.tr('cm_status'), ctx.tr('cm_provider'), ctx.tr('cm_driver'), ctx.tr('cm_created'), ctx.tr('cm_reason')],
-        (r.rides || []).map(x => [esc(x.orderId || x.id), esc(x.status), esc(x.providerId || '—'), esc(x.driverId || '—'), esc(x.createdAt || '—'), esc(x.failureReason || '—')]), ctx.tr('cm_empty'));
+      list.innerHTML = table([ctx.tr('cm_order'), ctx.tr('cm_status'), ctx.tr('cm_provider'), ctx.tr('cm_driver'), ctx.tr('cm_created'), ctx.tr('cm_reason'), ''],
+        (r.rides || []).map((x, i) => [esc(x.orderId || x.id), esc(x.status), esc(x.providerId || '—'), esc(x.driverId || '—'), esc(x.createdAt || '—'), esc(x.failureReason || '—'),
+          '<button type="button" class="ap-btn ap-btn--ghost ap-btn--sm" data-i="' + i + '">' + esc(T('cm_ride_detail')) + '</button>']), ctx.tr('cm_empty'));
+      list.querySelectorAll('button[data-i]').forEach(b => b.addEventListener('click', () => showRide((r.rides || [])[Number(b.dataset.i)].id)));
     });
     body.querySelector('.cm-status').addEventListener('change', runList);
     body.querySelector('.cm-refresh').addEventListener('click', () => { runCounts(); runList(); });
@@ -578,7 +701,7 @@ MODULES.ccenter = {
         tr.innerHTML = '<td></td><td></td><td class="cc-state"></td><td class="cc-health"></td><td class="cc-dep"></td>';
         tr.children[0].textContent = m.no;
         tr.children[1].textContent = m.name + ' · ' + kindLabel(m.kind);
-        const STATE_LABEL = { on: ['ON', 'WASHWA'], off: ['OFF', 'IMEZIMWA'], suspended: ['SUSPENDED', 'IMESIMAMISHWA'], partial: ['PARTIAL (mixed flags)', 'SEHEMU (mchanganyiko wa bendera)'], unknown: ['UNKNOWN', 'HAIJULIKANI'], error: ['FAULTED', 'HITILAFU'] };
+        const STATE_LABEL = { on: ['ON', 'WASHWA'], off: ['OFF', 'IMEZIMWA'], suspended: ['SUSPENDED', 'IMESIMAMISHWA'], partial: ['PARTIAL (mixed flags)', 'SEHEMU (mchanganyiko wa bendera)'], unknown: ['UNKNOWN', 'HAIJULIKANI'], error: ['FAULTED', 'HITILAFU'], active: ['ACTIVE', 'INATUMIKA'], available: ['AVAILABLE', 'INAPATIKANA'] };
         const sl = STATE_LABEL[m.state]; const sLang = ctx.lang === 'en' ? 0 : 1;
         tr.querySelector('.cc-state').textContent = sl ? sl[sLang] : m.state;
         tr.querySelector('.cc-health').textContent = m.health === 'ok' ? 'ok' : ('error' + (m.healthMessage ? ': ' + m.healthMessage : ''));

@@ -14,6 +14,7 @@
  * Bila FIRESTORE_EMULATOR_HOST + FIREBASE_AUTH_EMULATOR_HOST script
  * inakataa kuendesha (BLOCKED) — kamwe haiendeshwi dhidi ya production.
  * ========================================================== */
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, createHash } from 'node:crypto';
@@ -318,12 +319,15 @@ async function main() {
     assert(r3.ok && r3.data.already, 'hold/marker huzuia malipo ya pili');
     eq(await bal('seller'), 10000, 'hakuna malipo ya pili');
   });
-  await test('admin anaweza kutoa escrow iliyothibitishwa', async () => {
+  await test('finance anaweza kutoa escrow iliyothibitishwa (plain admin hawezi)', async () => {
     await ppPaid('TX-ADM', 4000, 'buyer');
     await order('adm1', { amount: 4000, paymentRef: 'TX-ADM' });
-    denied(await call('escrowRelease', ADMIN, { orderId: 'adm1' }), ['invalid-argument'], 'admin override bila sababu');
-    const r = await call('escrowRelease', ADMIN, { reason: 'Uthibitisho wa admin (test fixture)',  orderId: 'adm1' });
-    assert(r.ok, r.message); eq(await bal('seller'), 14000, 'admin release');
+    // [PHASE 1 F4] releasing escrow is a money action: Finance (or Super Admin) only, never plain admin
+    const FIN = { uid: 'admin1', token: { uid: 'admin1', email: 'admin@sokohai.test', email_verified: true, role: 'financeAdmin', admin: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'totp' } } };
+    denied(await call('escrowRelease', ADMIN, { reason: 'Uthibitisho wa admin (test fixture)', orderId: 'adm1' }), ['permission-denied'], 'F4: plain admin cannot release escrow');
+    denied(await call('escrowRelease', FIN, { orderId: 'adm1' }), ['invalid-argument'], 'finance override bila sababu');
+    const r = await call('escrowRelease', FIN, { reason: 'Uthibitisho wa finance (test fixture)',  orderId: 'adm1' });
+    assert(r.ok, r.message); eq(await bal('seller'), 14000, 'finance release');
   });
 
   /* ---------------- R4 SokoPay links + auto-release ---------------- */

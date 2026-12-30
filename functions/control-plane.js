@@ -57,9 +57,9 @@ const MODULES = [
     dependency: 'Switches paid entitlements (subscriptions, boosts, agent fee). Plan prices are edited in the pricing module (adminPlanUpsert).',
     probe: () => db().doc('system/pricing').get() },
   { id: 'coupons', no: 6, name: 'Coupons and Promotions Control', kind: 'switch',
-    launchFlags: [], callables: ['couponPreview'],
+    launchFlags: [], callables: ['couponPreview', 'couponApply', 'couponRelease'],
     actions: ['on', 'off', 'suspend', 'resume'],
-    dependency: 'Switch blocks customer coupon preview. Coupon redemption at checkout is NOT wired yet (see IMPLEMENTATION-PROGRESS.md).',
+    dependency: 'Switch blocks coupon preview, apply and release at checkout (Wallet and PesaPal). Services and negotiated orders are refused by design.',
     probe: () => db().collection('coupons').limit(1).get() },
   { id: 'delivery', no: 7, name: 'Delivery and Logistics Control', kind: 'switch',
     launchFlags: ['delivery'], callables: [],
@@ -132,7 +132,7 @@ async function enforceControls(name, req) {
   const suspended = moduleId && ['off', 'suspended'].indexOf(moduleState(c, moduleId)) !== -1;
   if (!lock && !maint && !suspended) return;
   if (ALWAYS_OPEN.indexOf(name) !== -1) return;
-  if (authz.isSuperAdmin(req)) return;                       // the owner always works
+  if (authz.isSuperAdmin(req)) { await AA.assertNotRevoked(req, name); return; } // the owner always works (F5: but never on a revoked token)
   if (lock) throw new HttpsError('failed-precondition', 'LOCKDOWN: mfumo umefungwa kwa dharura. Subiri tangazo la Super Admin.', { control: 'lockdown' });
   const staff = authz.hasAdminAccess(req);
   if (maint && !staff && MAINTENANCE_OPEN.indexOf(name) === -1) {
@@ -163,6 +163,8 @@ function applyControlGates(exp) {
       return orig.run(req);
     });
     if (orig.__skhLabel) Object.defineProperty(w, '__skhLabel', { value: orig.__skhLabel, enumerable: false });
+    // [PHASE 1 FINAL] keep the launch-gate metadata: the wrapper below still calls orig.run (which holds the feature check)
+    if (orig.__skhLaunchFeature) Object.defineProperty(w, '__skhLaunchFeature', { value: orig.__skhLaunchFeature, enumerable: false });
     Object.defineProperty(w, '__skhControlGated', { value: true, enumerable: false });
     exp[name] = w;
     wrapped.push(name);

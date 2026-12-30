@@ -1,0 +1,17 @@
+test_admin_console_emulator exit=0 ADMIN CONSOLE (emulator, real tokens): 21 passed, 0 failed
+test_admin_console_rules_emulator exit=0 ADMIN CONSOLE RULES (emulator, real tokens): 63 passed, 0 failed
+test_admin_mfa_real_tokens_emulator exit=0 MFA REAL-TOKEN GATE (emulator): 7 passed, 0 failed
+test_admin_pricing_delivery_emulator exit=0 RESULT pricing+delivery: 34 passed, 0 failed
+test_control_center_emulator exit=0 RESULT control center: 33 passed, 0 failed
+test_admin_agent_authority exit=0 ADMIN & AGENT AUTHORITY: 9 passed, 0 failed
+test_admin_authz_matrix_emulator exit=0 ADMIN AUTHZ MATRIX (emulator): 14 passed, 0 failed
+test_admin_activate_claims_emulator exit=0 ADMIN ACTIVATE CLAIMS (emulator): 7 passed, 0 failed
+test_repair_pricing exit=0 Repair pricing: 19 passed, 0 failed
+test_callables_g1_emulator exit=0 G-1 CALLABLES (emulator): 28 passed, 0 failed
+missing tools/test_commission_gate.mjs
+missing tools/test_auction_winner_payment.mjs
+test_dev_phone_mfa_guard exit=0 DEV PHONE MFA GUARD: 16 passed, 0 failed
+test_admin_control_center exit=0 ADMIN CONTROL CENTER UI: 24 passed, 0 failed
+DONE
+test_commission_gate_emulator exit=0 COMMISSION GATE (emulator): 4 passed, 0 failed
+test_auction_winner_payment_emulator exit=0 AUCTION WINNER PAYMENT JOURNEY: 9 passed, 0 failed

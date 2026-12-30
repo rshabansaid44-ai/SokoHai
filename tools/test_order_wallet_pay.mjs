@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* [R16] orderWalletPay — cart / buy-now orders paid from the SokoPay wallet (emulator only, no real money).
  * Run: FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 GCLOUD_PROJECT=demo-sokohai node tools/test_order_wallet_pay.mjs */
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -31,7 +32,7 @@ await db.doc('users/' + X).set({ walletBalance: 100000 });
 await db.doc('products/' + P).set({ title: 'Redio', userId: S, price: 20000, stock: 5, status: 'active' });
 const order = (id, amount, qty) => db.doc('orders/' + id).set({ buyerId: B, sellerId: S, amount, status: 'payment_pending', paymentStatus: 'pending',
   items: [{ productId: P, id: P, title: 'Redio', price: 20000, qty: qty || 1, quantity: qty || 1, sellerId: S }], itemTitle: 'Smart Cart Order', date: new Date().toISOString() });
-await order('o1' + T, 40300, 2);     // 2 x 20,000 + client escrow fee
+await order('o1' + T, 40000, 2);     // 2 x 20,000 = server price (a client-stored amount must equal it; [COUPON] was 40300, overpaid)
 await order('o2' + T, 15000, 1);     // underpriced (product costs 20,000)
 
 await test('only the buyer can pay; services are refused here', async () => {
@@ -43,36 +44,36 @@ await test('underpriced order: refused BEFORE any debit (PRICE_CHANGED)', async 
   eq(r.ok, false, 'refused'); ok(/PRICE_CHANGED/.test(r.message), r.message); eq(await bal(B), 100000, 'no debit');
 });
 await test('changed total vs what the buyer saw: refused, no debit', async () => {
-  const r = await call('orderWalletPay', B, { orderIds: ['o1' + T], expectedTotal: 40000 });
+  const r = await call('orderWalletPay', B, { orderIds: ['o1' + T], expectedTotal: 39000 });
   eq(r.ok, false, 'refused'); eq(await bal(B), 100000, 'no debit');
 });
 await test('pay: wallet debited once, order held + verified by wallet, escrow hold, ledger (stock follows the same settlement as PesaPal)', async () => {
-  const r = await call('orderWalletPay', B, { orderIds: ['o1' + T], expectedTotal: 40300 });
-  ok(r.ok, JSON.stringify(r)); eq(r.data.applied, 40300, 'applied'); eq(r.data.refunded, 0, 'refund');
-  eq(await bal(B), 59700, 'buyer debited');
+  const r = await call('orderWalletPay', B, { orderIds: ['o1' + T], expectedTotal: 40000 });
+  ok(r.ok, JSON.stringify(r)); eq(r.data.applied, 40000, 'applied'); eq(r.data.refunded, 0, 'refund');
+  eq(await bal(B), 60000, 'buyer debited');
   const o = (await db.doc('orders/o1' + T).get()).data();
   eq(o.status, 'held', 'held'); eq(o.paymentVerified, true, 'verified'); eq(o.paymentVerifiedBy, 'wallet', 'by wallet');
-  const h = (await db.doc('escrow_holds/order_o1' + T).get()).data(); eq(h.method, 'wallet', 'hold method'); eq(h.amount, 40300, 'hold amount');
-  const l = (await db.doc('wallet_ledger/wltpay_' + o.paymentRef).get()).data(); eq(l.amountTSh, -40300, 'ledger');
+  const h = (await db.doc('escrow_holds/order_o1' + T).get()).data(); eq(h.method, 'wallet', 'hold method'); eq(h.amount, 40000, 'hold amount');
+  const l = (await db.doc('wallet_ledger/wltpay_' + o.paymentRef).get()).data(); eq(l.amountTSh, -40000, 'ledger');
 });
 await test('paying again is a no-op (no second debit)', async () => {
   const r = await call('orderWalletPay', B, { orderIds: ['o1' + T] });
-  ok(r.ok && r.data.already === true, JSON.stringify(r)); eq(await bal(B), 59700, 'no double debit');
+  ok(r.ok && r.data.already === true, JSON.stringify(r)); eq(await bal(B), 60000, 'no double debit');
 });
 await test('retry after the cart changes must not report the old payment as success', async () => {
   const newId = 'oChangedCart' + T;
-  await order(newId, 20150, 1);
+  await order(newId, 20000, 1);
   const r = await call('orderWalletPay', B, { orderIds: ['o1' + T, newId] });
   eq(r.code, 'failed-precondition', 'original checkout must match');
-  eq(await bal(B), 59700, 'no extra debit');
+  eq(await bal(B), 60000, 'no extra debit');
   const fresh = (await db.doc('orders/' + newId).get()).data();
   eq(fresh.paymentStatus, 'pending', 'new order remains unpaid');
   eq(fresh.paymentRef, undefined, 'new order has no payment reference');
 });
 await test('insufficient balance: refused, nothing changes', async () => {
-  await order('o3' + T, 80600, 4);
+  await order('o3' + T, 80000, 4);
   const r = await call('orderWalletPay', B, { orderIds: ['o3' + T] });
-  eq(r.ok, false, 'refused'); ok(/INSUFFICIENT/.test(r.message), r.message); eq(await bal(B), 59700, 'unchanged');
+  eq(r.ok, false, 'refused'); ok(/INSUFFICIENT/.test(r.message), r.message); eq(await bal(B), 60000, 'unchanged');
   eq((await db.doc('orders/o3' + T).get()).data().paymentRef, undefined, 'no ref written');
 });
 await test('the held order releases to the seller through the normal escrow path', async () => {

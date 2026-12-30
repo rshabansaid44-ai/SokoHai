@@ -1,0 +1,145 @@
+<!doctype html><html lang='sw'><head><meta charset='utf-8'><title>Ripoti Phase 1 — Security Hardening</title><style>body{font-family:system-ui,sans-serif;max-width:960px;margin:32px auto;padding:0 20px;color:#1d2330;line-height:1.55}
+h1{border-bottom:2px solid #2a6df4;padding-bottom:8px}h2{margin-top:36px;color:#1d3f8a;border-bottom:1px solid #d6dde8;padding-bottom:4px}
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px}th,td{border:1px solid #d6dde8;padding:7px 9px;text-align:left;vertical-align:top}
+th{background:#eef3fb}code{background:#f3f5f8;padding:1px 5px;border-radius:4px;font-size:13px}
+hr{border:0;border-top:1px solid #d6dde8;margin:28px 0}li{margin:4px 0}</style></head><body>
+<h1>Ripoti ya Security Hardening Phase 1 — DEV / emulator pekee</h1>
+<p><strong>Tarehe:</strong> 2026-12-30 · <strong>Mazingira:</strong> Firebase emulator (<code>demo-sokohai</code>) na local server. Hakuna production.</p>
+<p><strong>Hali:</strong> Imekamilika kwa DEV. <strong>Inasubiri idhini ya mmiliki.</strong> Hakuna commit, push, merge, deploy, sync ya Android, wala mabadiliko ya production.</p>
+<hr>
+<h2>1. Muhtasari</h2>
+<table><thead><tr><th>Kipengele</th><th>Hali</th><th>Maelezo</th></tr></thead><tbody>
+<tr><td>F1 Transactions / audit / promotions</td><td>Imefanyika</td><td>Browser haiwezi kuandika <code>admin_audit_log</code>, kubadilisha <code>system/controls</code>, kubadilisha kiasi/hali ya muamala, wala kuwasha promotion. Kazi hizo zinapitia callables za server.</td></tr>
+<tr><td>F2 Audit ya upande wa server</td><td>Imefanyika</td><td><code>adminModerateListing</code>, <code>adminPromotionDecide</code> na <code>auditedClaimChange</code> ndizo njia pekee za kuandika audit.</td></tr>
+<tr><td>F3 Moderation na promotion audit</td><td>Imefanyika</td><td>Moderation na promotion zinaandika audit kupitia server.</td></tr>
+<tr><td>F4 Matrix ya ruhusa</td><td>Imefanyika (R-6 inasubiri uamuzi)</td><td>Angalia sehemu 3.</td></tr>
+<tr><td>F5 Tokens zilizofutwa / downgrade</td><td>Imefanyika kwa callables; rules zina mipaka (R-1)</td><td>Angalia sehemu 4.</td></tr>
+<tr><td>F6 Mabadiliko ya role bila audit</td><td>Imefanyika</td><td>Mfumo wa pending → claims → success/failed, pamoja na kurejesha claims za awali.</td></tr>
+<tr><td>Regression tests</td><td>Zimeendeshwa</td><td>Angalia sehemu 6.</td></tr>
+<tr><td>Android</td><td>Haijasyncwa</td><td>Kama ilivyoagizwa.</td></tr>
+<tr><td>Dev-only MFA kuondolewa kwenye release</td><td><strong>Haijatekelezwa</strong></td><td>Angalia sehemu 7.</td></tr>
+</tbody></table>
+<h2>2. Mabadiliko ya mafaili</h2>
+<p><strong>Mafaili yaliyobadilishwa kwa ajili ya Phase 1 hii:</strong></p>
+<ul>
+<li><code>functions/authz.js</code>: matrix ya F4, <code>LEGACY_ADMIN_PERMISSIONS</code> isiyo na <code>*</code>, <code>permissionsOfRole</code>, <code>hasPermission</code>.</li>
+<li><code>functions/admin-authority.js</code>: <code>assertNotRevoked</code>, <code>currentEpoch</code>, <code>auditedClaimChange</code>, bump ya epoch kwenye <code>adminSetRole</code>, <code>adminPromotionDecide</code>.</li>
+<li><code>functions/admin-console.js</code>: <code>needPerm</code>, <code>needAnyPerm</code>, <code>needSuper</code> zinaita <code>assertNotRevoked</code>.</li>
+<li><code>functions/control-plane.js</code>: bypass ya superAdmin kwenye <code>enforceControls</code> inaita <code>assertNotRevoked</code>.</li>
+<li><code>functions/index.js</code>: export ya <code>adminPromotionDecide</code>; MFA kwenye <code>adminPaymentReviewResolve</code> na <code>refundOrder</code>; <code>escrowRelease</code> inatumia <code>finance.manage</code> badala ya <code>isAdmin</code>.</li>
+<li><code>firestore.rules</code>: <code>system/controls</code> imefungwa kwa browser; <code>admin_audit_log</code> haiwezi kuundwa/kubadilishwa/kufutwa na browser; kubadilisha muamala kwa admin ni superAdmin pekee; <code>promotion_requests</code> haiwezi kuundwa na browser; <code>authz_epochs</code> imefungwa; <code>products</code> haiwezi kubadilisha moderation/boost keys. <code>epochOk()</code> ipo kwenye <code>isSuperAdmin()</code> pekee.</li>
+<li><code>js/app/129-launch-scope.js</code>: <code>moderateProduct</code>, <code>activatePromotion</code>, <code>rejectPromotion</code> zinaita callables za server.</li>
+<li><code>package.json</code>: script <code>test:emulator:hardening-phase1</code> na chain.</li>
+<li>Test mpya: <code>tools/test_security_hardening_phase1_emulator.mjs</code>.</li>
+<li>Test harness pekee: <code>tools/lib/synthetic_auth.mjs</code> (stub ya test tu), na mistari ya import/<code>auth_time</code>/MFA kwenye suites: <code>test_admin_agent_authority</code>, <code>test_owner_super_admin_emulator</code>, <code>test_phase1_security</code>, <code>test_phase2_security</code>, <code>test_phase3_security</code>, <code>test_commerce_modes</code>, <code>test_order_wallet_pay</code>, <code>test_coupon_redemption_emulator</code>, <code>test_control_center_emulator</code>, <code>test_inventory_reservation_emulator</code>, <code>test_dispute_refund_lifecycle</code>, <code>test_pilot_ops_emulator</code>, <code>test_admin_authz_matrix_emulator</code>, <code>test_sokohuru_launch_rules_emulator</code>.</li>
+</ul>
+<p><strong>Mabadiliko ya kazi za awali zisizo-committed (si ya Phase 1 peke yake):</strong> <code>git status</code> inaonyesha mafaili 59 yaliyobadilika/hayajafuatiliwa, ikiwemo <code>functions/launch-gates.js</code>, <code>functions/setup-status.js</code>, <code>functions/env.template.txt</code>, <code>firestore.indexes.json</code>, <code>js/admin/*</code>, <code>js/app/09-feed-announcements.js</code>, na screenshots za <code>admin-audit/test-evidence/phase3/screens/</code>. Nimethibitisha kwamba <code>launch-gates.js</code> na <code>routing.js</code> ni sawa kabisa na snapshot ya kabla ya Phase 1. Screenshots zimebadilishwa na browser runs. Hazijarudishwa; ni uamuzi wa mmiliki.</p>
+<h2>3. Matrix mpya ya ruhusa (F4)</h2>
+<table><thead><tr><th>Role</th><th>Ruhusa</th></tr></thead><tbody>
+<tr><td>Super Admin / Owner</td><td><code>*</code> (kamili)</td></tr>
+<tr><td>Finance (<code>financeAdmin</code>)</td><td><code>finance.read</code>, <code>finance.manage</code>, <code>audit.read</code></td></tr>
+<tr><td>Operations (<code>marketplaceAdmin</code>)</td><td><code>marketplace.read</code>, <code>marketplace.manage</code>, <code>orders.read</code>, <code>orders.manage</code></td></tr>
+<tr><td>Moderation (<code>moderationAdmin</code>)</td><td><code>moderation.read</code>, <code>moderation.manage</code>, <code>reports.read</code></td></tr>
+<tr><td>Support (<code>customerSupportAdmin</code>)</td><td><code>support.read</code>, <code>support.manage</code>, <code>users.read</code>, <code>orders.read</code></td></tr>
+<tr><td>Security (<code>securityAdmin</code>)</td><td><code>security.read</code>, <code>security.manage</code>, <code>users.read</code>, <code>audit.read</code></td></tr>
+<tr><td>Plain admin (legacy <code>admin</code>)</td><td>marketplace, orders, moderation, reports, support, users (read); <strong><code>audit.read</code> (read-only, R-6)</strong>. Hana finance, security, pricing, au <code>*</code>.</td></tr>
+</tbody></table>
+<ul>
+<li>Plain admin hawezi kubadilisha Super Admin, financial settings, wala security controls.</li>
+<li>Kutoa escrow, kuidhinisha withdrawal, refund, na kutatua payment review ni <strong>Finance (au Super Admin) pekee</strong>.</li>
+<li>Coupon split ni <strong>Super Admin pekee</strong> (finance imekataliwa). Hii ni sera ya mmiliki.</li>
+</ul>
+<p><strong>Mapungufu yanayojulikana ya matrix:</strong> callables za zamani zinazotumia <code>isAdmin()</code> (kwa mfano <code>adminMoneyWatch</code>, <code>adminSetupStatus</code>, <code>escrowRelease</code> kabla ya mabadiliko haya) zinakubali <code>admin</code>/<code>superAdmin</code> pekee. Kwa hiyo finance-only admin hawezi kuona vitazamo hivyo vya kusoma. Hili ni fail-closed. Mmiliki aamue kama finance ipewe ufikiaji wa vitazamo hivyo.</p>
+<h2>4. Stale tokens na downgrade (F5) — kile ambacho Firestore Rules pekee haziwezi kuhakikisha</h2>
+<ul>
+<li><strong>Callables:</strong> <code>assertNotRevoked</code> inakagua: akaunti ipo kwenye Auth, haijazimwa, <code>tokensValidAfterTime</code> haijapita <code>auth_time</code> ya token, na <code>authz_epochs/{uid}.epoch</code> inalingana na claim ya token. Token ya zamani inakataliwa <strong>mara moja</strong> (<code>unauthenticated</code>).</li>
+<li><strong>Rules:</strong> Rules haziwezi kuita Auth. Kwa hiyo ukaguzi wa epoch ni kwa <code>isSuperAdmin()</code> pekee. Ukaguzi wa <code>isAdmin()</code>/<code>isScopedAdmin()</code> ni wa claim, na unaendelea kukubali token hadi itakapoisha (<strong>saa 1</strong>).</li>
+</ul>
+<p><strong>R-1 (hatari ya mabaki):</strong> Rules za admin zisizo Super Admin zinaamini claim hadi token iishe (dakika hadi saa 1). Callables zinakataa mara moja. Mfano wa majaribio: ex-Super Admin akisoma <code>admin_audit_log</code> kupitia rules anapata HTTP 404 (INFO, si PASS).</p>
+<p><strong>R-2 (dirisha la sekunde 1):</strong> <code>auth_time</code> ina usahihi wa sekunde 1. Revocation ndani ya sekunde ile ile ya sign-in haigunduliki. Test inasubiri sekunde 1.2 kabla ya revoke. Hii ni hatari ya mabaki.</p>
+<p><strong>Muundo wa epoch:</strong> <code>authz_epochs/{uid}.epoch</code> (browser haiwezi kuisoma/kuandika) dhidi ya claim <code>authzEpoch</code> ya token. Epoch inaongezeka kwenye <code>adminSetRole</code>.</p>
+<h2>5. Audit na mabadiliko ya role (F6)</h2>
+<ul>
+<li><code>auditedClaimChange</code>: andika <code>admin_audit_log</code> kama <code>pending</code> → badilisha claims → andika <code>success</code>. Ikishindwa, rejesha claims za awali na uandike <code>failed</code>.</li>
+<li>Crash kati ya hatua: rekodi inabaki <code>pending</code>, na inahitaji reconciliation. <strong>Hakuna job ya reconciliation bado</strong> (hatari ya mabaki).</li>
+<li>Auth na Firestore haviwezi kushiriki transaction moja; kwa hiyo ni mpangilio wa compensation, si atomic.</li>
+<li>Audit records: browser haiwezi kuandika, kubadilisha, au kufuta.</li>
+</ul>
+<h2>6. Ushahidi wa majaribio</h2>
+<p><strong>Kabla ya mabadiliko</strong> (<code>phase1_BEFORE_pre-change-code.log</code>): Phase 1 suite <strong>75 PASS / 31 FAIL</strong>.</p>
+<p><strong>Baada ya mabadiliko:</strong></p>
+<table><thead><tr><th>Suite</th><th>Matokeo</th><th>Faili</th></tr></thead><tbody>
+<tr><td>Phase 1 hardening (mpya)</td><td><strong>106 / 0</strong></td><td><code>full_chain_test_emulator_phase1_r8.log</code></td></tr>
+<tr><td>test_phase1_security</td><td>57 / 0</td><td>r8</td></tr>
+<tr><td>test_phase2_security</td><td>42 / 0</td><td>r8</td></tr>
+<tr><td>test_phase3_security</td><td>34 / 0</td><td>r8</td></tr>
+<tr><td>test_repair_rules</td><td>140 / 0</td><td>r8</td></tr>
+<tr><td>Commerce modes</td><td>13 / 0</td><td>r8</td></tr>
+<tr><td>Admin &amp; Agent authority</td><td>9 / 0</td><td>r8</td></tr>
+<tr><td>User cards + system audit</td><td>19 / 0</td><td>r8</td></tr>
+<tr><td>Upload signing</td><td>11 / 0</td><td>r8</td></tr>
+<tr><td>Order wallet pay</td><td>9 / 0</td><td>r8</td></tr>
+<tr><td>Coupon redemption</td><td>29 / 0</td><td>r8</td></tr>
+<tr><td>Admin console (real tokens)</td><td>24 / 0</td><td>r8</td></tr>
+<tr><td>Owner super admin</td><td>17 / 0</td><td>r8</td></tr>
+<tr><td>Control center</td><td>34 / 0</td><td>r8</td></tr>
+<tr><td>Owner activation</td><td>9 / 0</td><td>r8</td></tr>
+<tr><td><strong>Full chain <code>npm run test:emulator</code></strong></td><td><strong>CHAIN_EXIT=0</strong></td><td><code>full_chain_test_emulator_phase1_r8.log</code></td></tr>
+</tbody></table>
+<p><strong>Suites za ziada zilizoendeshwa kando ya chain</strong> (hazimo sehemu ya <code>test:emulator</code>):</p>
+<table><thead><tr><th>Suite</th><th>Matokeo</th><th>Maelezo</th></tr></thead><tbody>
+<tr><td>Inventory reservation</td><td>27 / 0</td><td>Escrow/refund; MFA; finance</td></tr>
+<tr><td>Dispute refund lifecycle</td><td>7 / 0</td><td>Finance</td></tr>
+<tr><td>Pilot ops</td><td>13 / 0</td><td>Withdrawals; finance</td></tr>
+<tr><td>Admin authz matrix</td><td>14 / 0</td><td>Ukaguzi mpya wa withdrawal kwa F4</td></tr>
+<tr><td>Sokohuru launch rules</td><td>80 / 0</td><td>Majaribio ya moderation/promotion yamesasishwa kwa F1 (sehemu ya 7)</td></tr>
+<tr><td>Sokohuru launch gates</td><td><strong>FAIL (deni la awali)</strong></td><td>Callables za delivery (11) na <code>entitlementGrant</code> hazina gate. Nimethibitisha kwamba kushindwa kulikuwepo kabla ya Phase 1 (kwa <code>index.js</code> ya kabla).</td></tr>
+</tbody></table>
+<p><strong>Browser (toleo la mwisho, baada ya mabadiliko yote):</strong></p>
+<ul>
+<li>Admin portal: <strong>51 / 0</strong> (<code>browser/admin_portal_browser_phase1_final.log</code>)</li>
+<li>Owner login: <strong>8 / 0</strong> (<code>browser/owner_login_browser_phase1_final.log</code>)</li>
+<li><code>check:html</code>: OK (byte-exact)</li>
+</ul>
+<p><strong>Maelezo ya F1 buyer/seller:</strong> F1.7 (mnunuzi anaweza kuomba dispute), F1.8 (muuzaji anaweza kusogeza <code>shipmentStatus</code>), F1.9 (mnunuzi hawezi kubadilisha kiasi) zinapita. Buyer/seller flows zinaandika <code>escrowStatus</code>, <code>paymentStatus</code>, <code>orderStatus</code>, <code>shipmentStatus</code> moja kwa moja. Hizo hazijazuiwa kwa admin, lakini kwa mnunuzi/muuzaji bado ni uandishi wa moja kwa moja. Hatari ya mabaki: muamala wa mnunuzi/muuzaji hauko server-mediated kikamilifu.</p>
+<h2>7. Mabadiliko ya tests — ukweli kamili</h2>
+<p>Nimebadilisha tests zifuatazo. <strong>Hakuna ukaguzi wa production uliolegezwa.</strong> Mabadiliko ni:</p>
+<ul>
+<li><strong>Majaribio ya browser-authority ya moderation/promotion</strong> (<code>test_sokohuru_launch_rules_emulator</code>): kipimo &quot;admin hides a listing with an audit record&quot; kilikuwa kinathibitisha njia ambayo F1 ilikusudiwa kuifunga. Sasa kinathibitisha kwamba browser <strong>imekataliwa</strong> (403) kwa moderation na promotion, na njia sahihi ni callable ya server.</li>
+<li><strong><code>escrowRelease</code> / <code>withdrawalResolve</code> / <code>refundOrder</code> / <code>adminPaymentReviewResolve</code>:</strong> tests zinazotumia plain admin kwa fedha sasa zinatumia <code>financeAdmin</code>. Ukaguzi mpya unathibitisha kwamba <strong>plain admin amekataliwa</strong> (<code>permission-denied</code>).</li>
+<li><strong>Token za test:</strong> <code>auth_time</code> na <code>firebase.sign_in_second_factor</code> ziliongezwa kwenye helpers za test (kuiga sign-in halisi yenye MFA). Stub ya Auth ya kuiga UID za kubuni ni ya test harness pekee.</li>
+<li><strong><code>adminMoneyWatch</code> / <code>adminSetupStatus</code></strong> bado zinatumia plain admin, kwa sababu ni gates za <code>isAdmin()</code> ya kizamani (tazama sehemu 3).</li>
+</ul>
+<h2>8. Mambo yaliyobaki (Remaining risks)</h2>
+<ul>
+<li><strong>R-6 (uamuzi wa mmiliki):</strong> plain admin ana <code>audit.read</code> (read-only). Inahitaji idhini.</li>
+<li><strong>R-1:</strong> rules zinaamini claim hadi token iishe (≤1h). Callables hazina tatizo hili.</li>
+<li><strong>R-2:</strong> dirisha la sekunde 1 la <code>auth_time</code>.</li>
+<li><strong>Reconciliation ya F6:</strong> rekodi <code>pending</code> iliyokwama baada ya crash haina job ya kuisafisha bado.</li>
+<li><strong>Buyer/seller writes:</strong> si server-mediated kikamilifu.</li>
+<li><strong>Sokohuru launch gates (deni la awali):</strong> callables 11 za delivery na <code>entitlementGrant</code> hazina gate ya feature. Haikurekebishwa kwa sababu ni uamuzi wa bidhaa (feature kill-switch).</li>
+<li><strong>Finance-only admin:</strong> hawezi kuona vitazamo vya <code>isAdmin()</code> (sehemu 3).</li>
+<li><strong>Owner decisions bado wazi:</strong> R-6; dirisha la revocation (F5); production project id na thamani ya <code>SUPER_ADMIN_EMAILS</code>; sera ya F7 ya account-linking; sera ya MFA ya emulator kwenye APK.</li>
+</ul>
+<h2>9. Android / release (Hatua ya 6)</h2>
+<ul>
+<li><strong>Hakuna sync</strong> ya Android asset, kama ilivyoagizwa.</li>
+<li><code>native-app/src/main/assets/web/js/admin/portal.js</code> ni sawa na HEAD <code>e20af54</code>. Haina <code>console-modules.js</code> wala <code>dev-phone-mfa-guard.js</code>. <code>dist/</code> imepitwa na wakati ikilinganishwa na source. <strong><code>dist/</code> inahitaji kujengwa upya kabla ya sync yoyote.</strong></li>
+<li><strong>Dev-only MFA guard</strong> (<code>js/admin/dev-phone-mfa-guard.js</code>) imefungwa kwa fail-closed wakati wa runtime. <strong>Kuiondoa kwenye release kunahitaji build-time strip ambayo haijatekelezwa.</strong> Hii haijakamilika.</li>
+</ul>
+<h2>10. Git na backup</h2>
+<ul>
+<li>Branch: <code>admin-portal-r2-2026-12-29</code>. HEAD: <code>e20af54</code>. <strong>Hakuna commit, hakuna push.</strong></li>
+<li>Backup: <code>/home/user/backups/hardening-phase1-20261230-081957/</code> (<code>HEAD.txt</code>, <code>status-before.txt</code>, <code>worktree-vs-e20af54.patch</code>, <code>src-snapshot.tgz</code>, <code>SHA256SUMS</code>). SHA256 imethibitishwa: OK.</li>
+<li>Logs: <code>admin-audit/test-evidence/hardening-phase1/</code>.</li>
+</ul>
+<h2>11. Hatua inayofuata</h2>
+<p>Nasubiri idhini yako kwa:</p>
+<ul>
+<li>Uamuzi wa R-6 (<code>audit.read</code> kwa plain admin).</li>
+<li>Dirisha la revocation (F5) na sera ya finance kwenye vitazamo vya <code>isAdmin()</code>.</li>
+<li>Kama deni la launch gates lishughulikiwe kwenye Phase 2.</li>
+<li>Kuendelea na build-time strip ya dev MFA (hatua ya 6) kabla ya sync yoyote ya Android.</li>
+</ul>
+<p>Hakuna commit, push, deploy, wala mabadiliko ya production yamefanywa.</p>
+</body></html>

@@ -464,6 +464,9 @@ async function claims(user) {
     role,
     permissions: Array.isArray(who.permissions) ? who.permissions : [],
     tokenAdmin: claims.admin === true || claims.superAdmin === true || claims.role === 'admin' || claims.role === 'superAdmin',
+    // [REPAIR 2026-12-29] firestore.rules gate Super Admin writes (system/config, system/*) on the superAdmin CLAIM only.
+    // A stale legacy role:'admin' claim must not count as activated for a server-confirmed Super Admin.
+    tokenSuper: claims.superAdmin === true,
     email: user.email || ''
   };
 }
@@ -752,7 +755,10 @@ async function onUser(user) {
   try { ROLE = await claims(user); } catch (e) { return deny(tr('server_down')); }
   if (!ROLE.admin && !ROLE.support) return deny(tr('no_access'));
   if (user.emailVerified !== true) return deny(tr('act_unverified'));
-  if ((ROLE.role === 'admin' || ROLE.role === 'superAdmin') && !ROLE.tokenAdmin) return offerActivation(user);
+  // [REPAIR 2026-12-29] activation is needed whenever the token does not carry the claims the server policy grants
+  // (admin claim for admins; superAdmin claim for Super Admin, which the rules read).
+  const needsActivation = (ROLE.role === 'admin' && !ROLE.tokenAdmin) || (ROLE.role === 'superAdmin' && !ROLE.tokenSuper);
+  if (needsActivation) return offerActivation(user);
   try { if (await requireMfaEnrollment(user)) return; }
   catch (e) { return deny(tr(mfaSetupFailureKey(e))); }
   show($('apActivate'), false); show($('apLoginForm'), true);

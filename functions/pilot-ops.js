@@ -59,7 +59,8 @@ async function moneyWatch(nowMs) {
 }
 
 exports.adminMoneyWatch = onCall({ region: REGION }, async (req) => {
-    if (!req.auth || !isAdmin(req)) throw new HttpsError('permission-denied', 'Admin pekee.');
+    // [PHASE 1 FINAL] read-only finance view: finance.read (Finance or Super Admin); plain admin refused and the refusal is audited
+    await authority._internal.requirePermission(req, 'finance.read', 'ADMIN_MONEY_WATCH');
     return Object.assign({ ok: true }, await moneyWatch());
 });
 

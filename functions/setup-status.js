@@ -24,14 +24,15 @@ function status() {
         { key: 'pesapal_redirect', label: 'PesaPal: redirect URL', ok: has('PESAPAL_REDIRECT_URL') },
         { key: 'cloudinary_signed', label: 'Cloudinary: upakiaji salama (signed)', ok: cloud, value: String(process.env.CLOUDINARY_UPLOAD_MODE || 'transition') },
         { key: 'push', label: 'Push (FCM): SKH_PUSH_ENABLED=1', ok: String(process.env.SKH_PUSH_ENABLED || '') === '1' },
-        { key: 'admins', label: 'Super admin e-mail(s)', ok: has('SUPER_ADMIN_EMAILS') || has('ADMIN_EMAILS') },
+        { key: 'admins', label: 'Super Admin e-mail(s): SUPER_ADMIN_EMAILS (ADMIN_EMAILS does not grant Super Admin)', ok: has('SUPER_ADMIN_EMAILS') }, // [REPAIR 2026-12-29] matches authz.js roleOf
         // [PILOT 2026-11-14] App Check: server enforcement (client site key is js/00-config.js APP_CHECK_SITE_KEY)
         { key: 'app_check', label: 'App Check: APP_CHECK_ENFORCE=true', ok: String(process.env.APP_CHECK_ENFORCE || '').toLowerCase() === 'true' }
     ];
     return { items, done: items.filter(i => i.ok).length, total: items.length };
 }
 exports.adminSetupStatus = onCall({ region: 'europe-west1' }, async (req) => {
-    if (!req.auth || !isAdmin(req)) throw new HttpsError('permission-denied', 'Admin pekee.');
+    // [PHASE 1 FINAL] read-only setup view: finance.read (Finance or Super Admin); plain admin refused and the refusal is audited
+    await authority._internal.requirePermission(req, 'finance.read', 'ADMIN_SETUP_STATUS');
     let cfg = {};
     try { cfg = (await admin.firestore().doc('system/config').get()).data() || {}; } catch (e) { logBestEffort('adminSetupStatus.config', e); }
     const gb = cfg.groupBuy || {};

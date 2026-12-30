@@ -28,6 +28,8 @@ await admin.auth().setCustomUserClaims(uSuper, { admin: true, superAdmin: true, 
 await db.doc('users/' + uAdmin).set({ uid: uAdmin, email: E('admin'), displayName: 'Muuzaji wa Portal ' + T, createdAt: new Date().toISOString() }, { merge: true });
 await db.doc('listing_reports/apR' + T).set({ status: 'open', reason: 'Bidhaa ya uongo ' + T, productId: 'apP' + T, reportedBy: uUser, createdAt: new Date().toISOString() });
 await db.doc('orders/apO' + T).set({ buyerId: uUser, sellerId: uAdmin, itemTitle: 'Oda ya Portal ' + T, amount: 12000, status: 'completed', createdAt: new Date().toISOString() });
+// [COUPON 2026-12-29] seeded open delivery request for the delivery hold test
+await db.doc('ride_requests/apRide' + T).set({ status: 'searching', orderId: 'apO' + T, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
 await db.doc('support_requests/SR-AP' + T.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)).set({ reference: 'SR-AP' + T.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8), uid: uUser, category: 'technical', subject: 'Portal ' + T, description: 'Ombi la majaribio la portal ya utawala.', relatedRef: '', status: 'open', createdAt: new Date().toISOString(), appVersion: '', page: '/' });
 
 const mfaCfg = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v2/projects/demo-sokohai/config?updateMask=mfa.state,mfa.enabledProviders`, { method: 'PATCH', headers: { 'content-type': 'application/json', authorization: 'Bearer owner' }, body: JSON.stringify({ mfa: { state: 'ENABLED', enabledProviders: ['PHONE_SMS'] } }) });
@@ -199,6 +201,15 @@ async function loginTotpLegacy(p, who) {
   ok((await p.textContent('.cc-modules')).includes('Emergency Lockdown and Recovery') && (await p.textContent('.cc-modules')).includes('Security and Audit Control'), 'control center: overlays and read-only audit module shown with their dependency');
   await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/control-center.png' });
   // suspend coupons: wrong typed text is refused, correct text + reason applies, resume restores
+  // start from a known state: a previous interrupted run may have left coupons suspended
+  if (await p.evaluate(() => { const r = [...document.querySelectorAll('.cc-modules tbody tr')].find(x => x.textContent.includes('Coupons and Promotions Control')); return !!r && /^(suspended|IMESIMAMISHWA)$/.test(r.querySelector('.cc-state').textContent); })) {
+    await p.locator('.cc-modules tbody tr', { hasText: 'Coupons and Promotions Control' }).first().locator('button', { hasText: 'Rejesha' }).click();
+    await p.waitForSelector('.cc-typed', { timeout: 10000 });
+    await p.fill('.cc-typed', 'coupons'); await p.fill('.cm-confirm textarea', 'Kuweka hali safi kabla ya jaribio la dashibodi');
+    await p.click('.cm-confirm .cm-go');
+    await p.waitForFunction(() => !document.querySelector('.cm-confirm'), null, { timeout: 15000 });
+    await p.waitForTimeout(800);
+  }
   const covRow = p.locator('.cc-modules tbody tr', { hasText: 'Coupons and Promotions Control' }).first();
   await covRow.locator('button', { hasText: 'Simamisha kwa muda' }).click();
   await p.waitForSelector('.cc-typed', { timeout: 10000 });
@@ -207,7 +218,7 @@ async function loginTotpLegacy(p, who) {
   ok((await p.textContent('.cm-confirm .ap-msg')).includes('coupons'), 'control center: wrong typed confirmation is refused in the panel');
   await p.fill('.cc-typed', 'coupons'); await p.click('.cm-confirm .cm-go');
   await p.waitForFunction(() => !document.querySelector('.cm-confirm'), null, { timeout: 15000 });
-  await p.waitForFunction(() => { const r = [...document.querySelectorAll('.cc-modules tbody tr')].find(x => x.textContent.includes('Coupons and Promotions Control')); return r && r.querySelector('.cc-state').textContent === 'suspended'; }, null, { timeout: 15000 });
+  await p.waitForFunction(() => { const r = [...document.querySelectorAll('.cc-modules tbody tr')].find(x => x.textContent.includes('Coupons and Promotions Control')); return r && /^(suspended|IMESIMAMISHWA)$/.test(r.querySelector('.cc-state').textContent); }, null, { timeout: 15000 });
   ok(true, 'control center: coupons module suspended on the server and shown as suspended');
   const covRow2 = p.locator('.cc-modules tbody tr', { hasText: 'Coupons and Promotions Control' }).first();
   await covRow2.locator('button', { hasText: 'Rejesha' }).click();
@@ -215,7 +226,7 @@ async function loginTotpLegacy(p, who) {
   await p.fill('.cc-typed', 'coupons'); await p.fill('.cm-confirm textarea', 'Kurejesha moduli ya kuponi baada ya majaribio');
   await p.click('.cm-confirm .cm-go');
   await p.waitForFunction(() => !document.querySelector('.cm-confirm'), null, { timeout: 15000 });
-  await p.waitForFunction(() => { const r = [...document.querySelectorAll('.cc-modules tbody tr')].find(x => x.textContent.includes('Coupons and Promotions Control')); return r && r.querySelector('.cc-state').textContent === 'on'; }, null, { timeout: 15000 });
+  await p.waitForFunction(() => { const r = [...document.querySelectorAll('.cc-modules tbody tr')].find(x => x.textContent.includes('Coupons and Promotions Control')); return r && /^(on|WASHWA)$/.test(r.querySelector('.cc-state').textContent); }, null, { timeout: 15000 });
   ok(true, 'control center: resume restores the coupons module (state on)');
   // maintenance: typed MAINTENANCE ON with a message, then OFF. Starts from a known OFF state (a previous run may have left it on).
   const ovState = () => p.evaluate(() => /ACTIVE|IMEWASHWA/.test(document.querySelector('.cc-overlays .cc-ov-row .cc-ov-state').textContent));
@@ -274,6 +285,63 @@ async function loginTotpLegacy(p, who) {
   await p.waitForFunction(c => (document.querySelector('.cm-list') || {}).textContent.includes(c), CC, { timeout: 20000 });
   ok(true, 'coupons: created through the confirmed form and shown in the real coupon list (' + CC + ')');
   await p.screenshot({ path: (process.env.SHOTS || '/tmp') + '/admin-console-coupons.png' });
+  // [COUPON 2026-12-29] Owner sets the cost split of the new campaign through the form (typed reason + confirm)
+  await p.waitForSelector('.cm-split select[name="code"] option[value="' + CC + '"]', { state: 'attached', timeout: 20000 });
+  await p.selectOption('.cm-split select[name="code"]', CC);
+  await p.fill('.cm-split input[name="platformSharePct"]', '60');
+  ok((await p.textContent('.cm-split output[name="seller"]')).trim() === '40', 'split form: seller share is computed as 100 minus platform share');
+  await p.click('.cm-split button[type="submit"]');
+  await p.waitForSelector('.cm-split .cm-confirm', { timeout: 10000 });
+  await p.fill('.cm-split .cm-confirm textarea', 'Owner: jukwaa 60%, muuzaji 40% kwa kampeni ya majaribio');
+  await p.click('.cm-split .cm-confirm .cm-go');
+  await p.waitForFunction(c => (document.querySelector('.cm-list') || {}).textContent.includes('60% / 40%'), CC, { timeout: 20000 });
+  ok(true, 'coupons: Super Admin set the split (60/40) through the confirmed form; list shows it from the server');
+  // [COUPON 2026-12-29] Pricing: create a plan and change the boost minimums (live system/pricing)
+  await p.evaluate(() => window.skhAdminPortal.open('cplans'));
+  await p.waitForSelector('.cm-plan', { timeout: 20000 });
+  const PN = ('JARIBIO ' + T.replace(/\d/g, d => 'ABCDEFGHIJ'[Number(d)]).toUpperCase()).slice(0, 30);
+  await p.fill('.cm-plan input[name="name"]', PN); await p.fill('.cm-plan input[name="price"]', '12000');
+  await p.fill('.cm-plan input[name="reason"]', 'mpango wa majaribio wa bei');
+  await p.click('.cm-plan button[type="submit"]');
+  await p.waitForSelector('.cm-plan .cm-confirm', { timeout: 10000 });
+  await p.fill('.cm-plan .cm-confirm textarea', 'mpango wa majaribio wa bei');
+  await p.click('.cm-plan .cm-confirm .cm-go');
+  await p.waitForFunction(n => (document.querySelector('.cm-list') || {}).textContent.includes(n), PN, { timeout: 20000 });
+  ok(true, 'pricing: plan created through the confirmed form and read back from system/pricing (' + PN + ')');
+  const planRow = p.locator('.cm-list tr', { hasText: PN }).first();
+  await planRow.locator('button').first().click();
+  await p.waitForSelector('.cm-list .cm-confirm', { timeout: 10000 });
+  await p.fill('.cm-list .cm-confirm textarea', 'kuzima mpango wa majaribio');
+  await p.click('.cm-list .cm-confirm .cm-go');
+  await p.waitForFunction(n => { const r = [...document.querySelectorAll('.cm-list tr')].find(t => t.textContent.includes(n)); return !!r && r.textContent.includes('no'); }, PN, { timeout: 20000 });
+  ok(true, 'pricing: plan switched off through the confirmed action (audited)');
+  await p.fill('.cm-boost input[name="productsMin"]', '1000'); await p.fill('.cm-boost input[name="servicesMin"]', '2000');
+  await p.fill('.cm-boost input[name="reason"]', 'kubadilisha viwango vya boost kwa majaribio');
+  await p.click('.cm-boost button[type="submit"]');
+  await p.waitForSelector('.cm-boost .cm-confirm', { timeout: 10000 });
+  await p.fill('.cm-boost .cm-confirm textarea', 'kubadilisha viwango vya boost kwa majaribio');
+  await p.click('.cm-boost .cm-confirm .cm-go');
+  await p.waitForTimeout(800);
+  ok(!(await p.locator('.cm-boost .cm-confirm').count()), 'pricing: boost minimums saved (confirm closed after the server accepted)');
+  // [COUPON 2026-12-29] Delivery: open a seeded request, place and release an admin hold (both audited)
+  await p.evaluate(() => window.skhAdminPortal.open('cdelivery'));
+  await p.waitForSelector('.cm-status', { timeout: 20000 });
+  await p.selectOption('.cm-status', 'searching');
+  const rideRow = p.locator('.cm-list tr', { hasText: 'apO' + T }).first();
+  await rideRow.locator('button').first().click();
+  await p.waitForSelector('.cm-detail .cm-hold', { timeout: 15000 });
+  await p.click('.cm-detail .cm-hold');
+  await p.waitForSelector('.cm-detail .cm-confirm', { timeout: 10000 });
+  await p.fill('.cm-detail .cm-confirm textarea', 'kuweka hold kwa ukaguzi wa safari');
+  await p.click('.cm-detail .cm-confirm .cm-go');
+  await p.waitForFunction(() => (document.querySelector('.cm-detail .cm-hold') || {}).textContent === 'Ondoa hold', null, { timeout: 15000 });
+  ok(true, 'delivery: admin hold placed through the confirmed action; button now releases it');
+  await p.click('.cm-detail .cm-hold');
+  await p.waitForSelector('.cm-detail .cm-confirm', { timeout: 10000 });
+  await p.fill('.cm-detail .cm-confirm textarea', 'kuondoa hold baada ya ukaguzi');
+  await p.click('.cm-detail .cm-confirm .cm-go');
+  await p.waitForFunction(() => (document.querySelector('.cm-detail .cm-hold') || {}).textContent === 'Weka hold', null, { timeout: 15000 });
+  ok(true, 'delivery: admin hold released (audited, no ride data deleted)');
   await p.evaluate(() => window.skhAdminPortal.open('csellers'));
   await p.waitForSelector('.cm-search input[name="uid"]', { timeout: 10000 });
   await p.fill('.cm-search input[name="uid"]', uAdmin); await p.click('.cm-search button');

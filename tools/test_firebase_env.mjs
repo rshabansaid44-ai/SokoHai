@@ -97,5 +97,46 @@ t('no other file initialises Firebase or hard-codes another config', () => {
   const hits = walk(path.join(ROOT, 'js')).filter(f => f.endsWith('.js') && !f.endsWith(path.join('app', '00-bootstrap.js'))).filter(f => /initializeApp\s*\(|apiKey:\s*["']AIza/.test(fs.readFileSync(f, 'utf8')));
   ok(!hits.length, hits.join(', '));
 });
+// ---- [ADMIN HOST 2026-12-30] admin.sokohai.com ----
+t('admin.sokohai.com resolves to the SAME verified production project as sokohai.com', () => {
+  const a = resolve('admin.sokohai.com'), w = resolve('sokohai.com');
+  ok(a.env === 'production' && a.config.projectId === 'sokonet-3b847', JSON.stringify(a));
+  for (const k of ['apiKey', 'authDomain', 'projectId', 'appId', 'storageBucket']) ok(a.config[k] === w.config[k], 'config.' + k + ' differs from sokohai.com');
+  ok(a.appCheckSiteKey === null && w.appCheckSiteKey === null, 'App Check key taken from APP_CHECK_SITE_KEY for both');
+});
+t('admin.sokohai.com is matched case-insensitively and with a trailing dot, like the website', () => {
+  for (const h of ['ADMIN.SOKOHAI.COM', 'admin.sokohai.com.']) { const r = resolve(h); ok(r.env === 'production' && r.config.projectId === 'sokonet-3b847', h + ' ' + JSON.stringify(r)); }
+});
+t('sokohai.com and www.sokohai.com still resolve to production after the admin host was added', () => {
+  for (const h of ['sokohai.com', 'www.sokohai.com']) { const r = resolve(h); ok(r.env === 'production' && r.config.projectId === 'sokonet-3b847', h + ' ' + JSON.stringify(r)); }
+});
+t('no wildcard: the production host list is explicit strings only', () => {
+  const hosts = load().SOKOHAI_CONFIG.FIREBASE_ENVIRONMENTS.production.hosts;
+  ok(Array.isArray(hosts) && hosts.every(h => typeof h === 'string' && h.length > 0 && !h.includes('*')), JSON.stringify(hosts));
+  ok(hosts.filter(h => h === 'admin.sokohai.com').length === 1, 'admin host listed exactly once');
+});
+t('unknown hosts stay blocked (fail-closed), including look-alikes of the admin host', () => {
+  const NEW_BLOCKED = ['evil-admin.sokohai.com', 'admin.sokohai.com.evil.example', 'admin-sokohai.com', 'admin.sokohai.co', 'sokohai.admin.com',
+    'x.admin.sokohai.com', 'anything.sokohai.com', 'staging.admin.sokohai.com', 'admin.sokohai.com--sokohai-staging.netlify.app', 'api.sokohai.com'];
+  for (const h of NEW_BLOCKED) { const r = resolve(h); ok(r.env === null && r.config === null && r.reason === 'unknown-host', h + ' ' + JSON.stringify(r)); }
+});
+t('admin host never reaches staging or emulator config, even when staging is configured', () => {
+  const r = resolve('admin.sokohai.com', { mutate: withStaging }); ok(r.env === 'production' && r.config.projectId !== 'sokohai-staging', JSON.stringify(r));
+  const e = resolve('admin.sokohai.com', { emulator: false }); ok(e.env === 'production', JSON.stringify(e));
+});
+t('admin host with a broken production config is refused (no silent fallback)', () => {
+  const r = resolve('admin.sokohai.com', { prod: { apiKey: 'x', authDomain: 'y', projectId: 'other-project', appId: 'z' } });
+  ok(r.env === null && r.reason === 'production-config-mismatch', JSON.stringify(r));
+});
+t('admin portal entry: netlify redirects serve /admin/ on admin.sokohai.com and the admin page exists', () => {
+  const netlify = fs.readFileSync(path.join(ROOT, 'netlify.toml'), 'utf8');
+  ok(/from = "https:\/\/admin\.sokohai\.com\/\*"\s+to = "\/admin\/index\.html"\s+status = 200/.test(netlify), 'admin host rewrite rule');
+  ok(fs.existsSync(path.join(ROOT, 'admin', 'index.html')), 'admin/index.html exists');
+});
+t('admin authentication: the admin portal uses the bootstrap env gate, not its own Firebase config', () => {
+  const portal = fs.readFileSync(path.join(ROOT, 'js', 'admin', 'portal.js'), 'utf8');
+  ok(/skh\.firebaseEnv/.test(portal), 'portal reads skh.firebaseEnv set by the gate');
+  ok(!/initializeApp\s*\(|authDomain\s*:/.test(portal), 'portal does not create its own Firebase app');
+});
 console.log(`FIREBASE ENV: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

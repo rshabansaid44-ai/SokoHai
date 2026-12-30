@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 if (!process.env.FIRESTORE_EMULATOR_HOST) { console.error('BLOCKED: emulator inahitajika.'); process.exit(2); }
 const PROJECT = process.env.GCLOUD_PROJECT || 'demo-sokohai';
@@ -31,7 +32,8 @@ const ID = {
   unauthenticated: { uid: null, admin: false }
 };
 async function run(name, who, data) {
-  const auth = who.uid ? { uid: who.uid, token: Object.assign({ uid: who.uid }, who.token) } : null;
+  // [SECURITY HARDENING PHASE 1] synthetic token = a sign-in made now (auth_time) so assertNotRevoked passes
+  const auth = who.uid ? { uid: who.uid, token: Object.assign({ uid: who.uid, auth_time: Math.floor(Date.now() / 1000) }, who.token) } : null;
   try { await fns[name].run({ data: data || {}, auth, rawRequest: { headers: {} }, acceptsStreaming: false }); return 'ok'; }
   catch (e) { return e.code; }
 }
@@ -39,7 +41,7 @@ const DENIED = new Set(['permission-denied', 'unauthenticated']);
 
 await test('policy: claim / verified super e-mail / verified ADMIN_EMAILS are admin; unverified same e-mail, normal user, seller/agent role, anonymous are not', async () => {
   for (const [k, v] of Object.entries(ID)) {
-    const req = { auth: v.uid ? { uid: v.uid, token: Object.assign({ uid: v.uid }, v.token) } : null };
+    const req = { auth: v.uid ? { uid: v.uid, token: Object.assign({ uid: v.uid }, v.token) } : null }; // policy check only (no revocation check)
     ok(authz.isAdmin(req) === v.admin, k + ' isAdmin=' + authz.isAdmin(req));
   }
   ok(authz.isSuperAdmin({ auth: { uid: 'a', token: { email: 'boss@sokohai.test', email_verified: true } } }), 'super by e-mail');
@@ -66,7 +68,6 @@ const C = 'cm' + T; await db.doc('comments/' + C).set({ text: 'x', userId: 'auth
 // one admin-only gate per module; payloads are deliberately incomplete so an admin stops at validation (no writes)
 const GATES = [
   ['admin-authority.js', 'adminAuditQuery', { limit: 1 }],
-  ['index.js', 'withdrawalResolve', {}],
   ['index.js (commentsModerate)', 'commentsModerate', { commentId: C, action: 'nope' }],
   ['creative.js', 'creativeModerationQueue', { limit: 1 }],
   ['ads-delivery.js', 'adsUpdateCampaignDelivery', {}],
@@ -76,6 +77,16 @@ const GATES = [
   ['pilot-ops.js', 'adminMoneyWatch', {}],
   ['setup-status.js', 'adminSetupStatus', {}]
 ];
+// [PHASE 1 F4] money movement is Finance (or Super Admin) only: a plain admin is refused, Finance and Super Admin pass the gate
+await test('index.js withdrawalResolve (F4): plain admin refused; finance and super admin pass the gate', async () => {
+  const fin = { uid: 'wfin' + T, token: { role: 'financeAdmin', admin: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'totp' } } };
+  const plain = { uid: 'wplain' + T, token: { admin: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'totp' } } };
+  const sup = { uid: 'wsup' + T, token: { superAdmin: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'totp' } } };
+  const dataW = { requestId: 'nonexistent' + T, decision: 'rejected', note: 'gate check' };
+  ok((await run('withdrawalResolve', plain, dataW)) === 'permission-denied', 'plain admin refused (no finance.manage)');
+  ok(!DENIED.has(await run('withdrawalResolve', fin, dataW)), 'financeAdmin passes the permission gate');
+  ok(!DENIED.has(await run('withdrawalResolve', sup, dataW)), 'superAdmin passes the permission gate');
+});
 for (const [mod, fn, data] of GATES) {
   await test(`${mod} ${fn}: admins pass the gate, everyone else is refused`, async () => {
     const out = {};

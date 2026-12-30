@@ -314,6 +314,34 @@ await test('Marketplace: categories counted from real products; ops allowed, use
 });
 
 /* ---------- summary & evidence ---------- */
+/* [COUPON 2026-12-29] Cost sharing per campaign: only the Super Admin (Owner) sets it, with MFA, reason and typed confirm. */
+await test('Coupon split: Super Admin sets platform/seller split (MFA, reason, typed confirm) and it is audited', async () => {
+  const code = 'SPL' + T.slice(-6).toUpperCase();
+  const exp = new Date(Date.now() + 7 * 864e5).toISOString();
+  expectOk(await call('adminCouponCreate', 'fin', { code, type: 'percent', value: 10, expiresAt: exp, reason: 'kampeni ya kugawana gharama' }, true), 'create without split');
+  eq((await db.doc('coupons/' + code).get()).data().platformSharePct, null, 'split unset until Owner sets it');
+  expectOk(await call('adminCouponSetSplit', 'super', { code, platformSharePct: 60, sellerSharePct: 40, confirm: code, reason: 'Owner: jukwaa 60%, muuzaji 40%' }, true), 'owner sets split');
+  const c = (await db.doc('coupons/' + code).get()).data();
+  eq([c.platformSharePct, c.sellerSharePct], [60, 40], 'split stored');
+  const aud = await db.collection('admin_audit_log').where('action', '==', 'COUPON_SET_SPLIT').get();
+  ok(aud.docs.some(d => d.data().result === 'success' && d.data().target && d.data().target.id === code), 'audit row written');
+});
+await test('Coupon split: finance admin (not Super Admin) cannot set the split, even with MFA', async () => {
+  const code = 'SPF' + T.slice(-6).toUpperCase();
+  const exp = new Date(Date.now() + 7 * 864e5).toISOString();
+  await call('adminCouponCreate', 'fin', { code, type: 'percent', value: 10, expiresAt: exp, reason: 'kampeni ya kugawana gharama' }, true);
+  expectCode(await call('adminCouponSetSplit', 'fin', { code, platformSharePct: 100, sellerSharePct: 0, confirm: code, reason: 'jaribio la finance' }, true), 'permission-denied', 'finance set split');
+  eq((await db.doc('coupons/' + code).get()).data().platformSharePct, null, 'unchanged');
+});
+await test('Coupon split: Super Admin without MFA is refused; invalid sum and missing confirm are refused', async () => {
+  const code = 'SPM' + T.slice(-6).toUpperCase();
+  const exp = new Date(Date.now() + 7 * 864e5).toISOString();
+  await call('adminCouponCreate', 'fin', { code, type: 'percent', value: 10, expiresAt: exp, reason: 'kampeni ya kugawana gharama' }, true);
+  expectCode(await call('adminCouponSetSplit', 'super', { code, platformSharePct: 60, sellerSharePct: 40, confirm: code, reason: 'bila MFA kwa split' }, false), 'failed-precondition', 'no MFA');
+  expectCode(await call('adminCouponSetSplit', 'super', { code, platformSharePct: 60, sellerSharePct: 30, confirm: code, reason: 'jumla si 100' }, true), 'invalid-argument', 'sum != 100');
+  expectCode(await call('adminCouponSetSplit', 'super', { code, platformSharePct: 60, sellerSharePct: 40, confirm: 'WRONG', reason: 'uthibitisho mbaya' }, true), 'invalid-argument', 'confirm mismatch');
+  eq((await db.doc('coupons/' + code).get()).data().platformSharePct, null, 'unchanged');
+});
 console.log(`ADMIN CONSOLE (emulator, real tokens): ${pass} passed, ${fail} failed`);
 for (const [sec, rows] of Object.entries(sections)) console.log(`  [${sec}] ${rows.filter(r => r.startsWith('PASS')).length}/${rows.length}`);
 process.exit(fail ? 1 : 0);

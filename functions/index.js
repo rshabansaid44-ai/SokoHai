@@ -488,7 +488,7 @@ async function settlePesaPalPayment(tx, source) {
         const pre = await db.collection('orders').where('paymentRef', '==', ref).limit(20).get();
         for (const d of pre.docs) {
             if (priceOf[d.id]) continue;
-            try { priceOf[d.id] = await expectedOrderAmount(d.data() || {}, d.id); }
+            try { priceOf[d.id] = await expectedPayableOrderAmount(d.data() || {}, d.id); }
             catch (e) { priceOf[d.id] = { ok: false, reason: 'price_check_error' }; }
         }
     }
@@ -537,8 +537,11 @@ async function settlePesaPalPayment(tx, source) {
             }
             if (c.kind === 'order') {
                 const pc = priceOf[c.id];
-                if (!pc || !pc.ok || !(amount + MONEY_EPS >= moneyOf(pc.amount))) {
-                    const why = !pc ? 'price_unchecked' : (!pc.ok ? pc.reason : 'underpriced');
+                // [COUPON 2026-12-29] For a payment that covers exactly this one order, the PAID amount must equal the
+                // server price. An overpayment is not settled silently; it goes to review (multi-order baskets: see report).
+                const paidMismatch = list.length === 1 && !sameMoney(tx.amount, moneyOf(pc && pc.ok ? pc.amount : 0));
+                if (!pc || !pc.ok || !sameMoney(amount, moneyOf(pc.amount)) || paidMismatch) {
+                    const why = !pc ? 'price_unchecked' : (!pc.ok ? pc.reason : (paidMismatch && tx.amount > moneyOf(pc.amount) ? 'overpaid' : 'underpriced'));
                     out.skipped.push({ target: key, reason: 'price_' + why });
                     t.update(c.ref, { paymentStatus: 'price_review', priceReviewReason: why,
                         priceExpected: pc && pc.ok ? moneyOf(pc.amount) : null, priceReviewAt: now,
@@ -644,6 +647,9 @@ async function settlePesaPalPayment(tx, source) {
     });
     for (const ev of events) {
         await postOrderPaymentProtectedEvent(db, ev.id, ev.data, tx.trackingId, now);
+    }
+    for (const k of (out.settled || [])) {
+        if (String(k).indexOf('order_') === 0) await couponMarkPaidFor(String(k).slice('order_'.length));
     }
     for (const le of linkEvents) {
         if (le.sellerId) await notifyLinkEscrowFunded(db, le.id, le.sellerId, le.title, le.amount, 'pesapal');
@@ -1106,7 +1112,7 @@ exports.withdrawalRequest = onCall({ region: REGION }, async (req) => {
  * ========================================================== */
 exports.withdrawalResolve = onCall({ region: REGION }, async (req) => {
     const auth = requireAuth(req);
-    if (!isAdmin(req)) throw new HttpsError('permission-denied', 'Ni admin tu anayeweza kufunga maombi ya kutoa pesa.');
+    await adminAuth.requirePermission(req, 'finance.manage', 'WITHDRAWAL_RESOLVE', String((req.data || {}).requestId || '')); // [F4 2026-12-30] finance.manage, not plain admin
     const data = req.data || {};
     const requestId = String(data.requestId || '');
     const decision = String(data.decision || '');
@@ -1198,7 +1204,7 @@ exports.escrowRelease = onCall({ region: REGION }, async (req) => {
     const o = orderSnap.data() || {};
 
     // [PHASE 1 SECURITY 2026-09] Mnunuzi wa oda (kutoka hali ya server) au admin PEKEE.
-    const admin_ = isAdmin(req);
+    const admin_ = authz.hasPermission(req, 'finance.manage'); // [PHASE 1 F4] releasing escrow is a money action: Finance or Super Admin only (plain admin refused)
     const isBuyer = String(o.buyerId || '') === auth.uid;
     if (!admin_ && !isBuyer) {
         throw new HttpsError('permission-denied', 'Ni mnunuzi wa oda hii (au admin) pekee anayeweza kutoa escrow.');
@@ -1364,7 +1370,8 @@ async function releaseOrderEscrow(orderId, ctx) {
     } else if (!driverId) {
         driverId = resolvedCarrierPayouts[resolvedCarrierPayouts.length - 1].uid;
     }
-    const sellerEarned = Math.max(0, totalAmount - platformFee - carrierShare);
+    const couponPlatformTSh = (o.couponRedemptionId && o.paymentVerified === true) ? moneyOf(o.couponPlatformTSh) : 0; // [COUPON] platform-funded share of the discount
+    const sellerEarned = Math.max(0, totalAmount - platformFee - carrierShare) + couponPlatformTSh;
 
     // tafuta docs za wahusika
     let sellerDocId = null, sellerAgentCode = null;
@@ -1861,6 +1868,174 @@ exports.serviceOrderWalletPay = onCall({ region: REGION }, async (req) => {
  *       transaction (ledger 'refund'), so the wallet always reconciles.
  * A crash between (2) and (3) is resumed by calling again with the same orders.
  * ========================================================== */
+/* ================= [COUPON 2026-12-29] Coupon redemption — server-only money =================
+ * Split: the Owner sets platformSharePct / sellerSharePct per campaign (sum 100). The server computes everything:
+ *   discount D = percent or fixed (capped at the order price)
+ *   platformTSh = floor(D * platformSharePct / 100)   (platform-funded, paid to the seller at settlement)
+ *   sellerTSh   = D - platformTSh                     (the seller's share of the discount)
+ *   payable     = gross - D                            (what the buyer pays through wallet or PesaPal)
+ *   seller payout = payable - commission + platformTSh = gross - sellerTSh - commission
+ * Redemption lifecycle: reserved (apply, 30 min) -> paid (payment settled) | released (buyer, unpaid).
+ * Reserved-and-expired redemptions stop counting toward maxUses / per-buyer limits, but a late payment that
+ * already reached PesaPal/wallet is still honoured and marked paid (money already taken). Services and negotiated
+ * orders are refused by couponApply (their settlement paths are not split-aware yet). */
+const COUPON_HOLD_MS = 30 * 60 * 1000;
+function couponSplitOf(c, grossTSh) {
+    const P = moneyOf(grossTSh);
+    const v = Number(c.value || 0);
+    const D = String(c.type || '') === 'percent' ? Math.floor(P * v / 100) : Math.min(Math.floor(v), P);
+    const platformTSh = Math.floor(D * Number(c.platformSharePct) / 100);
+    return { grossTSh: P, discountTSh: D, platformTSh, sellerTSh: D - platformTSh, payableTSh: P - D };
+}
+function campaignSplitValid(c) {
+    const p = c && c.platformSharePct, s = c && c.sellerSharePct;
+    return Number.isInteger(p) && Number.isInteger(s) && p >= 0 && s >= 0 && p + s === 100;
+}
+// Amount the buyer must pay for an order. Without a coupon this is the normal server price check.
+// With a live coupon: original stored amount - discount, and the gross price must still match what was reserved.
+async function expectedPayableOrderAmount(o, docId) {
+    if (!o.couponRedemptionId) return expectedOrderAmount(o, docId);
+    const rs = await db.doc('coupon_redemptions/' + String(o.couponRedemptionId)).get();
+    const r = rs.exists ? (rs.data() || {}) : {};
+    if (!rs.exists || r.orderId !== docId || (r.status !== 'reserved' && r.status !== 'paid')) return { ok: false, reason: 'coupon_not_active' };
+    if (r.status === 'reserved' && !o.paymentRef && Number(r.expiresAtMs || 0) <= Date.now()) return { ok: false, reason: 'coupon_expired' };
+    const base = await expectedOrderAmount(Object.assign({}, o, { amount: o.couponOriginalAmount }), docId);
+    if (!base.ok) return base;
+    if (!sameMoney(moneyOf(base.amount), moneyOf(o.couponGrossTSh))) return { ok: false, reason: 'coupon_price_changed' };
+    return { ok: true, amount: moneyOf(o.couponOriginalAmount) - moneyOf(o.couponDiscountTSh), source: 'coupon', gross: moneyOf(base.amount) };
+}
+// Marks a settled order's redemption as paid (idempotent). Called after the payment transaction committed.
+async function couponMarkPaidFor(orderId) {
+    const os = await db.doc('orders/' + orderId).get();
+    const o = os.exists ? (os.data() || {}) : {};
+    if (!o.couponRedemptionId) return;
+    const rref = db.doc('coupon_redemptions/' + String(o.couponRedemptionId));
+    const now = new Date().toISOString();
+    await db.runTransaction(async (t) => {
+        const rs = await t.get(rref);
+        if (!rs.exists) return;
+        const r = rs.data() || {};
+        if (r.orderId !== orderId || r.status === 'paid' || r.status === 'released') return;
+        const cref = db.doc('coupons/' + String(r.code));
+        const cs = await t.get(cref);
+        const c = cs.data() || {};
+        const paidSoFar = Number(c.usedCount || 0);
+        const overCap = c.maxUses != null && paidSoFar >= Number(c.maxUses);
+        t.update(rref, { status: 'paid', paidAt: now, updatedAt: now, lateSettlement: Number(r.expiresAtMs || 0) <= Date.now(), overCap });
+        t.update(cref, { usedCount: FieldValue.increment(1) });
+    });
+}
+exports.couponApply = onCall({ region: REGION }, async (req) => {
+    const auth = requireAuth(req);
+    const d = req.data || {};
+    const orderId = String(d.orderId || '');
+    const code = String(d.code || '').trim().toUpperCase();
+    if (!orderId || orderId.indexOf('/') !== -1 || !code || code.length > 20 || code.indexOf('/') !== -1) throw new HttpsError('invalid-argument', 'orderId na kodi zinahitajika.');
+    const buyer = await userDocFor(auth.uid);
+    if (!buyer) throw new HttpsError('not-found', 'Akaunti yako haipatikani.');
+    const orderRef = db.doc('orders/' + orderId);
+    const os = await orderRef.get();
+    if (!os.exists) throw new HttpsError('not-found', 'Oda haipatikani.');
+    const o = os.data() || {};
+    if (String(o.buyerId || '') !== auth.uid) throw new HttpsError('permission-denied', 'Mnunuzi wa oda pekee anaweza kutumia kodi.');
+    if (String(o.collectionName || '') === 'services' || String(o.commerceType || '') === 'service') throw new HttpsError('failed-precondition', 'coupon_services_not_supported: kodi kwa huduma bado haipatikani.');
+    if (o.negotiationId) throw new HttpsError('failed-precondition', 'coupon_negotiation_not_supported: oda ya majadiliano haipokei kodi bado.');
+    const PAYABLE = ['payment_pending', 'pending', 'pending_choice', 'new_order'];
+    if (PAYABLE.indexOf(String(o.status || 'payment_pending')) === -1 || o.paymentVerified === true || String(o.paymentStatus || '') === 'paid') {
+        throw new HttpsError('failed-precondition', 'Oda haiko kwenye hali ya kulipiwa.');
+    }
+    const rid = code + '__' + orderId;
+    if (o.couponRedemptionId) {
+        // Idempotent retry of the same apply, otherwise one coupon per order
+        if (String(o.couponRedemptionId) === rid) {
+            const rs0 = await db.doc('coupon_redemptions/' + rid).get();
+            if (rs0.exists && (rs0.data() || {}).status === 'reserved') return { ok: true, already: true, redemptionId: rid, code, grossTSh: moneyOf(o.couponGrossTSh), discountTSh: moneyOf(o.couponDiscountTSh), platformTSh: moneyOf(o.couponPlatformTSh), sellerTSh: moneyOf(o.couponSellerTSh), payableTSh: moneyOf(o.amount) };
+        }
+        throw new HttpsError('failed-precondition', 'coupon_already_on_order: oda hii tayari ina kodi nyingine.');
+    }
+    const base = await expectedOrderAmount(o, orderId);
+    if (!base.ok) throw new HttpsError('failed-precondition', 'PRICE_CHANGED: bei ya oda haijahakikiwa.');
+    const gross = moneyOf(base.amount);
+    if (!(gross > 0)) throw new HttpsError('failed-precondition', 'Kiasi cha oda si sahihi.');
+    const couponRef = db.doc('coupons/' + code), redRef = db.doc('coupon_redemptions/' + rid);
+    const now = Date.now(), nowIsoStr = new Date(now).toISOString();
+    return db.runTransaction(async (t) => {
+        const cs = await t.get(couponRef);
+        const rs = await t.get(redRef);
+        const os2 = await t.get(orderRef);
+        const usage = await t.get(db.collection('coupon_redemptions').where('code', '==', code));
+        const o2 = os2.data() || {};
+        if (String(o2.buyerId || '') !== auth.uid || o2.couponRedemptionId || o2.paymentVerified === true || moneyOf(o2.amount) !== moneyOf(o.amount)) {
+            throw new HttpsError('failed-precondition', 'Oda imebadilika. Jaribu tena.');
+        }
+        if (!cs.exists) throw new HttpsError('failed-precondition', 'coupon_not_found: kodi halipo.');
+        const c = cs.data() || {};
+        if (!c.active) throw new HttpsError('failed-precondition', 'coupon_inactive: kodi haliko hai.');
+        if (!(Date.parse(c.expiresAt) > now)) throw new HttpsError('failed-precondition', 'coupon_expired: kodi limeisha muda.');
+        if (c.minOrderTSh && gross < Number(c.minOrderTSh)) throw new HttpsError('failed-precondition', 'coupon_min_order: oda ni ndogo kuliko kiwango cha kodi.');
+        if (!campaignSplitValid(c)) throw new HttpsError('failed-precondition', 'coupon_split_not_configured: Owner hajaweka asilimia za kodi hii.');
+        if (rs.exists && (rs.data() || {}).status === 'paid') throw new HttpsError('failed-precondition', 'coupon_already_used: kodi limeshatumika kwenye oda hii.');
+        // Count usage. Reads first, writes after (transaction rule).
+        let used = 0, buyerUsed = false;
+        const expiredReserved = [];
+        usage.forEach(u => {
+            if (u.id === rid) return;
+            const r = u.data() || {};
+            if (r.status === 'paid') { used++; if (r.buyerUid === auth.uid) buyerUsed = true; }
+            else if (r.status === 'reserved') {
+                if (Number(r.expiresAtMs || 0) > now) { used++; if (r.buyerUid === auth.uid) buyerUsed = true; }
+                else expiredReserved.push(u);
+            }
+        });
+        for (const u of expiredReserved) {
+            // An expired reservation whose order was paid anyway still counts.
+            const oq = await t.get(db.doc('orders/' + String((u.data() || {}).orderId || '')));
+            if (oq.exists && (oq.data() || {}).paymentVerified === true) { used++; if ((u.data() || {}).buyerUid === auth.uid) buyerUsed = true; }
+        }
+        if (buyerUsed) throw new HttpsError('failed-precondition', 'coupon_already_used: umeshatumia kodi hili.');
+        if (c.maxUses != null && used >= Number(c.maxUses)) throw new HttpsError('failed-precondition', 'coupon_exhausted: kodi limefikia idadi ya matumizi.');
+        const split = couponSplitOf(c, gross);
+        if (!(split.payableTSh > 0)) throw new HttpsError('failed-precondition', 'coupon_exceeds_order: punguzo lingekuwa kubwa kuliko oda.');
+        const origAmount = moneyOf(o2.amount);
+        const payable = origAmount - split.discountTSh;
+        if (!(payable > 0)) throw new HttpsError('failed-precondition', 'coupon_exceeds_order: punguzo lingekuwa kubwa kuliko oda.');
+        t.set(redRef, { code, orderId, buyerUid: auth.uid, status: 'reserved', grossTSh: gross, discountTSh: split.discountTSh,
+            platformTSh: split.platformTSh, sellerTSh: split.sellerTSh, payableTSh: payable,
+            platformSharePct: c.platformSharePct, sellerSharePct: c.sellerSharePct,
+            expiresAtMs: now + COUPON_HOLD_MS, expiresAt: new Date(now + COUPON_HOLD_MS).toISOString(), createdAt: nowIsoStr, updatedAt: nowIsoStr });
+        t.update(orderRef, { couponCode: code, couponRedemptionId: rid, couponGrossTSh: gross, couponDiscountTSh: split.discountTSh,
+            couponPlatformTSh: split.platformTSh, couponSellerTSh: split.sellerTSh, couponOriginalAmount: origAmount, amount: payable, updatedAt: nowIsoStr });
+        return { ok: true, already: false, redemptionId: rid, code, grossTSh: gross, discountTSh: split.discountTSh,
+            platformTSh: split.platformTSh, sellerTSh: split.sellerTSh, payableTSh: payable, expiresAt: new Date(now + COUPON_HOLD_MS).toISOString() };
+    });
+});
+exports.couponRelease = onCall({ region: REGION }, async (req) => {
+    const auth = requireAuth(req);
+    const orderId = String((req.data || {}).orderId || '');
+    if (!orderId || orderId.indexOf('/') !== -1) throw new HttpsError('invalid-argument', 'orderId inahitajika.');
+    const orderRef = db.doc('orders/' + orderId);
+    return db.runTransaction(async (t) => {
+        const os = await t.get(orderRef);
+        if (!os.exists) throw new HttpsError('not-found', 'Oda haipatikani.');
+        const o = os.data() || {};
+        if (String(o.buyerId || '') !== auth.uid) throw new HttpsError('permission-denied', 'Mnunuzi wa oda pekee anaweza kuondoa kodi.');
+        if (!o.couponRedemptionId) return { ok: true, already: true };
+        if (o.paymentVerified === true || String(o.paymentStatus || '') === 'paid') throw new HttpsError('failed-precondition', 'coupon_already_paid: kodi haliwezi kuondolewa baada ya malipo.');
+        const rref = db.doc('coupon_redemptions/' + String(o.couponRedemptionId));
+        const rs = await t.get(rref);
+        const r = rs.data() || {};
+        if (rs.exists && r.status === 'paid') throw new HttpsError('failed-precondition', 'coupon_already_paid: kodi limeshatumika.');
+        const expired = Number(r.expiresAtMs || 0) <= Date.now();
+        if (o.paymentRef && !expired) throw new HttpsError('failed-precondition', 'coupon_payment_in_progress: malipo yanaendelea; subiri muda wa kodi uishe kabla ya kuliondoa.');
+        const nowIsoStr = new Date().toISOString();
+        if (rs.exists) t.update(rref, { status: 'released', releasedAt: nowIsoStr, updatedAt: nowIsoStr });
+        t.update(orderRef, { amount: moneyOf(o.couponOriginalAmount), couponCode: FieldValue.delete(), couponRedemptionId: FieldValue.delete(),
+            couponGrossTSh: FieldValue.delete(), couponDiscountTSh: FieldValue.delete(), couponPlatformTSh: FieldValue.delete(),
+            couponSellerTSh: FieldValue.delete(), couponOriginalAmount: FieldValue.delete(), updatedAt: nowIsoStr });
+        return { ok: true, already: false, released: true };
+    });
+});
+
 exports.orderWalletPay = onCall({ region: REGION }, async (req) => {
     const auth = requireAuth(req);
     const data = req.data || {};
@@ -1889,9 +2064,10 @@ exports.orderWalletPay = onCall({ region: REGION }, async (req) => {
             const o = snaps[i].data() || {};
             const amt = moneyOf(o.amount);
             if (!(amt > 0)) throw new HttpsError('failed-precondition', 'Kiasi cha oda si sahihi.');
-            const pc = await expectedOrderAmount(o, ids[i]);
-            if (!pc.ok || !(amt + MONEY_EPS >= moneyOf(pc.amount))) throw new HttpsError('failed-precondition', 'PRICE_CHANGED: Bei ya bidhaa imebadilika (' + (pc.ok ? 'TSh ' + moneyOf(pc.amount).toLocaleString() : pc.reason) + '). Hakiki kikapu tena.');
-            total += amt;
+            const pc = await expectedPayableOrderAmount(o, ids[i]);
+            // [COUPON 2026-12-29] the debit uses the SERVER payable amount; the stored order amount must equal it
+            if (!pc.ok || !sameMoney(amt, moneyOf(pc.amount))) throw new HttpsError('failed-precondition', 'PRICE_CHANGED: Bei ya bidhaa imebadilika (' + (pc.ok ? 'TSh ' + moneyOf(pc.amount).toLocaleString() : pc.reason) + '). Hakiki kikapu tena.');
+            total += moneyOf(pc.amount);
         }
         total = moneyOf(total);
         if (data.expectedTotal != null && !sameMoney(moneyOf(data.expectedTotal), total)) throw new HttpsError('failed-precondition', 'Jumla imebadilika. Hakiki tena kabla ya kulipa.');
@@ -4491,6 +4667,7 @@ exports.adminSetRole = adminAuthority.adminSetRole;
 exports.adminSetVerification = adminAuthority.adminSetVerification;
 exports.adminSetTrustBadge = adminAuthority.adminSetTrustBadge; // [R9] four distinct trust badges
 exports.adminModerateListing = adminAuthority.adminModerateListing;
+exports.adminPromotionDecide = adminAuthority.adminPromotionDecide; // [F1 2026-12-30]
 exports.adminAuditQuery = adminAuthority.adminAuditQuery;
 exports.adminWhoAmI = adminAuthority.adminWhoAmI;
 exports.adminActivateMyClaims = adminAuthority.adminActivateMyClaims; // [ADMIN 2026-12-11] env-granted role -> claims (audited)
@@ -4505,7 +4682,7 @@ const adminDelivery = require('./admin-delivery');
 ['adminDeliveryDetail','adminDeliveryHold','adminDeliveryPreferDriver'].forEach(n => { exports[n] = adminDelivery[n]; });
 ['adminStaffList','adminStaffActivity','adminRolesMatrix','adminUserSearch','adminUserProfile',
  'adminSellerProfile','adminSellerListings','adminSellerViolationAdd','adminReportsQueue','adminReportResolve',
- 'adminCategoriesCount','adminFinanceOverview','adminCouponCreate','adminCouponList','adminCouponSetActive','couponPreview',
+ 'adminCategoriesCount','adminFinanceOverview','adminCouponCreate','adminCouponList','adminCouponSetActive','adminCouponSetSplit','couponPreview',
  'adminSubscriptionPlans','adminDeliveryOverview','adminDeliveryList','adminFeatureFlagsGet','adminFeatureFlagSet',
  'adminSystemHealth','adminAnalyticsOverview'].forEach(n => { exports[n] = adminConsole[n]; });
 // [REPAIR 2026-10 C4] Public user cards: other people are read from userCards,
@@ -4742,7 +4919,7 @@ exports.disputeOpen = onCall({ region: REGION }, async (req) => {
 /* Admin decision on a dispute — atomic payout from the server escrow hold. */
 exports.adminResolveDispute = onCall({ region: REGION }, async (req) => {
     const auth = requireAuth(req);
-    if (!isAdmin(req)) throw new HttpsError('permission-denied', 'Admin pekee.');
+    await adminAuth.requirePermission(req, 'finance.manage', 'DISPUTE_RESOLVE', String((req.data || {}).linkId || (req.data || {}).orderId || '')); // [F4]
     await adminAuth.requireMfa(req, 'DISPUTE_RESOLVE', String((req.data || {}).linkId || (req.data || {}).orderId || '')); // [ADMIN MFA 2026-12-24]
     const d = req.data || {};
     const kind = d.linkId ? 'link' : 'order';
@@ -4819,7 +4996,8 @@ exports.adminResolveDispute = onCall({ region: REGION }, async (req) => {
  * integrated or verified; that decision belongs to the owner. */
 exports.adminPaymentReviewResolve = onCall({ region: REGION }, async (req) => {
     const auth = requireAuth(req);
-    if (!isAdmin(req)) throw new HttpsError('permission-denied', 'Admin pekee.');
+    await adminAuth.requirePermission(req, 'finance.manage', 'PAYMENT_REVIEW_RESOLVE', String((req.data || {}).orderId || '')); // [F4]
+    await adminAuth.requireMfa(req, 'PAYMENT_REVIEW_RESOLVE', String((req.data || {}).orderId || '')); // [PHASE 1 F4] money movement needs a second factor
     const d = req.data || {};
     const orderId = String(d.orderId || '');
     const action = String(d.action || '');
@@ -4899,7 +5077,7 @@ exports.adminPaymentReviewResolve = onCall({ region: REGION }, async (req) => {
 /* Admin approves the price of an order held in 'price_review', then settles. */
 exports.adminApproveOrderPrice = onCall({ region: REGION }, async (req) => {
     const auth = requireAuth(req);
-    if (!isAdmin(req)) throw new HttpsError('permission-denied', 'Admin pekee.');
+    await adminAuth.requirePermission(req, 'finance.manage', 'ORDER_PRICE_APPROVE', String((req.data || {}).orderId || '')); // [F4]
     await adminAuth.requireMfa(req, 'ORDER_PRICE_APPROVE', String((req.data || {}).orderId || '')); // [ADMIN MFA 2026-12-24]
     const d = req.data || {};
     const orderId = String(d.orderId || '');
@@ -4927,7 +5105,8 @@ exports.adminApproveOrderPrice = onCall({ region: REGION }, async (req) => {
 /* Generic admin refund for a paid order — releases escrow to buyer wallet. */
 exports.refundOrder = onCall({ region: REGION }, async (req) => {
     const auth = requireAuth(req);
-    if (!isAdmin(req)) throw new HttpsError('permission-denied', 'Admin pekee.');
+    await adminAuth.requirePermission(req, 'finance.manage', 'REFUND_ORDER', String((req.data || {}).orderId || '')); // [F4] refunds = Finance
+    await adminAuth.requireMfa(req, 'REFUND_ORDER', String((req.data || {}).orderId || '')); // [PHASE 1 F4] refunds need a second factor
     const d = req.data || {};
     const orderId = String(d.orderId || '');
     const reason = String(d.reason || '').trim();
