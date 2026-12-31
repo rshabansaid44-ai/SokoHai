@@ -21,6 +21,17 @@ service cloud.firestore {
     // ---------------------------------------------------------------
     function signedIn() { return request.auth != null; }
 
+    // [SECURITY HARDENING PHASE 1 2026-12-30 · F5] authorization epoch. authz_epochs/{uid} is written by the server
+    // on every role change (adminSetRole) and the token carries the epoch it was issued with. If the record exists
+    // and the token's epoch differs (a stale token after downgrade/removal), the token counts as NO admin claim.
+    // Applied to isSuperAdmin() only: Firestore Rules allow at most 10 get()/exists() calls per request, and isAdmin()
+    // is evaluated many times per request. Rules-side ADMIN (non-super) access of a stale token therefore lasts until the
+    // ID token expires (<= 1 hour). Callables refuse it at once (assertNotRevoked). See the Phase 1 report, residual risk R-1.
+    function epochOk() {
+      return request.auth != null
+        && (!exists(/databases/$(database)/documents/authz_epochs/$(request.auth.uid))
+            || request.auth.token.get('authzEpoch', -1) == get(/databases/$(database)/documents/authz_epochs/$(request.auth.uid)).data.epoch);
+    }
     function isScopedAdmin() {
       return request.auth != null && request.auth.token.get('role', '') in [
         'financeAdmin', 'marketplaceAdmin', 'customerSupportAdmin',
@@ -40,7 +51,7 @@ service cloud.firestore {
     function isSuperAdmin() {
       // [D-05 2026-11] superAdmin claim pekee (hapana barua-pepe).
       return request.auth != null &&
-        request.auth.token.get('superAdmin', false) == true;
+        request.auth.token.get('superAdmin', false) == true && epochOk();
     }
 
     function myUserExists() {
@@ -331,7 +342,9 @@ service cloud.firestore {
       // `unchanged()`/`adminStampOk()`/`launchUpdateOk()` ilihesabu diff yake mwenyewe
       // (~12 diffs kwa ombi) na mabadiliko ya modeData yaligusa kikomo cha expression 1000.
       // Mantiki ni sawa kabisa — hakuna ruhusa imeongezewa wala kupunguzwa.
-      allow update: if ownsProduct(resource.data) && validProduct(request.resource.data) && productOwnerUpdateOk(id);
+      // [SECURITY HARDENING PHASE 1 · F1] moderation and boost fields are server-only (adminModerateListing, adminPromotionDecide).
+      allow update: if ownsProduct(resource.data) && validProduct(request.resource.data) && productOwnerUpdateOk(id)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['adminHidden','moderationStatus','moderatedAt','moderatedBy','moderationAuditId','isBoosted','boostDays','boostedAt','boostExpiresAt','boostPaidRef','boostPlacement']);
       // A legacy product may no longer satisfy today's full schema (e.g. missing
       // stock or an old zero price). Its owner or approved managing agent can
       // still REMOVE it from the public market without rewriting any commerce
@@ -694,11 +707,13 @@ service cloud.firestore {
       allow read: if signedIn();
       // [REPAIR 2026-10 M7] config writes must name their author; the server
       // (systemConfigAudit) copies every change into admin_audit_log.
-      allow create, update: if (isSuperAdmin() && (doc != 'config' || (request.resource.data.get('lastChangedBy', '') == request.auth.uid
+      // [PRICING 2026-12-29] system/pricing is server-only: written by adminPlan*/adminBoostConfigSet (audited, MFA).
+      // [SECURITY HARDENING PHASE 1 · F1] system/controls is written only by the server (control-plane.js, Super Admin + MFA + audit).
+      allow create, update: if !(doc in ['pricing','controls']) && (isSuperAdmin() && (doc != 'config' || (request.resource.data.get('lastChangedBy', '') == request.auth.uid
           && request.resource.data.get('lastChangedVia', '') == 'browser'
           && (resource == null || request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastChangedAt'])))))
-        || (isAdmin() && !(doc in ['config','launch','promotion_packages']));
-      allow delete: if isSuperAdmin() && !(doc in ['config','launch','promotion_packages']);
+        || (isAdmin() && !(doc in ['config','launch','promotion_packages','pricing','controls']));
+      allow delete: if isSuperAdmin() && !(doc in ['config','launch','promotion_packages','pricing','controls']);
     }
 
     match /businesses/{businessId} {
@@ -757,7 +772,7 @@ service cloud.firestore {
     // ORDERS — money, payment and completion are server-owned.
     // ---------------------------------------------------------------
     function orderMoneyKeys() {
-      return ['amount','unitPrice','quantity','verifiedAmount','paymentProtectedAt','paidAt','heldAt',
+      return ['couponCode','couponRedemptionId','couponGrossTSh','couponDiscountTSh','couponPlatformTSh','couponSellerTSh','couponOriginalAmount','amount','unitPrice','quantity','verifiedAmount','paymentProtectedAt','paidAt','heldAt',
               'sellerEarned','carrierEarned','commission','completedAt','autoReleased','autoReleasedAt',
               'disputeResolvedAt','disputeWinner','buyerRefund','verifiedByServer','paymentVerifiedBy','ipnAt',
               'pricedByServer','priceSource','releaseEligibleAt','buyerConfirmedAt','deliveryProofAt','deliveryProofBy',
@@ -790,7 +805,7 @@ service cloud.firestore {
         || !productGoneData(get(/databases/$(database)/documents/products/$(pid)).data);
     }
     function orderServerOnlyCreateKeys() {
-      return ['sellerEarned','carrierEarned','commission','autoReleased','autoReleasedAt',
+      return ['couponCode','couponRedemptionId','couponGrossTSh','couponDiscountTSh','couponPlatformTSh','couponSellerTSh','couponOriginalAmount','sellerEarned','carrierEarned','commission','autoReleased','autoReleasedAt',
               'disputeWinner','disputeResolvedAt','verifiedAmount','paymentProtectedAt','buyerRefund','completedAt',
               'paidAt','heldAt','verifiedByServer','paymentVerifiedBy','ipnAt','pricedByServer','priceSource',
               'releaseEligibleAt','buyerConfirmedAt','deliveryProofAt','deliveryProofBy','refundStatus','refundedAt',
@@ -939,18 +954,15 @@ service cloud.firestore {
     // Permanent admin audit trail and security events: server-only writes.
     match /admin_audit_log/{id}   {
       allow read: if isAdmin();
-      // [SOKOHURU 2026-11-21] Until Cloud Functions are deployed, two admin actions run from the browser and
-      // must leave an append-only record: listing moderation (mod_*) and promotion decisions (promo_*).
-      allow create: if isAdmin()
-        && (id.matches('^mod_[A-Za-z0-9_-]{6,200}$') || id.matches('^promo_[A-Za-z0-9_-]{6,200}$'))
-        && request.resource.data.get('actorUid', '') == request.auth.uid
-        && request.resource.data.get('actorRole', '') == 'admin'
-        && request.resource.data.get('via', '') == 'browser'
-        && request.resource.data.get('action', '') in ['LISTING_HIDE','LISTING_RESTORE','PROMOTION_ACTIVATED','PROMOTION_REJECTED']
-        && request.resource.data.get('reason', '') is string && request.resource.data.get('reason', '').size() >= 5
-        && request.resource.data.get('createdAt', null) is string;
-      allow update, delete: if false;
+      // [SECURITY HARDENING PHASE 1 2026-12-30 · F1/F6] records are written by the server only (Admin SDK).
+      // The browser can neither create, change nor delete an audit record.
+      allow create, update, delete: if false;
     }
+    // [SECURITY HARDENING PHASE 1 2026-12-30 · F5] authorization epochs: server only (adminSetRole / adminActivateMyClaims).
+    match /authz_epochs/{uid} {
+      allow read, write: if false;
+    }
+
     // [R9] Trust badge records: evidence and verifier are visible to admins and to
     // the badge owner only; written by adminSetTrustBadge (server) only.
     match /trust_badges/{badgeId} {
@@ -1864,7 +1876,11 @@ service cloud.firestore {
       allow create: if signedIn() && request.resource.data.get('buyerId', '') == request.auth.uid
         && !launchOff('escrow')                                           // [SOKOHURU]
         && !request.resource.data.keys().hasAny(coreServerKeys());
-      allow update: if signedIn() && (isAdmin() || (txParty(resource.data)
+      // [SECURITY HARDENING PHASE 1 · F1] an admin (not Super Admin) cannot change amount, parties or status fields
+      // from the browser; those moves go through server callables that re-check the amount and write the audit record.
+      allow update: if signedIn() && (isSuperAdmin()
+        || (isAdmin() && unchanged(['buyerId','sellerId','amount','orderId','userId','status','orderStatus','escrowStatus','paymentStatus','shipmentStatus','contractStatus','payoutStatus']) && unchanged(coreServerKeys()))
+        || (txParty(resource.data)
         && unchanged(['buyerId','sellerId','amount','orderId']) && unchanged(coreServerKeys())));
       allow delete: if false;
     }
@@ -1979,7 +1995,7 @@ service cloud.firestore {
         || resource.data.get('sellerId', '') == request.auth.uid);
       allow write: if false;
     }
-    match /payment_reviews/{id} { allow read: if isAdmin(); allow write: if false; }
+    match /payment_reviews/{id} { allow read: if false; allow write: if false; } // [ADMIN-CONSOLE 2026-12-29] tightened: server-only (read via adminFinanceOverview)
     // [2026-10-31] Seller lifecycle audit (written by sellerLifecycleChange only).
     match /seller_lifecycle_log/{id} {
       allow read: if signedIn() && (isAdmin() || resource.data.get('uid', '') == request.auth.uid);
@@ -2685,40 +2701,14 @@ service cloud.firestore {
         && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','cancelledAt'])
         && request.resource.data.status == 'cancelled';
-      // admin activates: payment reference reserved + audit record + listing boost, all in this write
-      allow update: if isAdmin() && launchOn('promotionsManual')
-        && resource.data.status == 'pending'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paymentRef','paymentProvider','verifiedBy','verifiedAt','activatedAt','expiresAt'])
-        && request.resource.data.status == 'active'
-        && request.resource.data.verifiedBy == request.auth.uid
-        && request.resource.data.paymentProvider in ['mpesa','tigopesa','airtelmoney','halopesa','bank','pesapal_manual']
-        && request.resource.data.paymentRef is string && request.resource.data.paymentRef.matches('^[A-Z0-9-]{6,40}$')
-        && request.resource.data.activatedAt is string && request.resource.data.expiresAt is string
-        && existsAfter(/databases/$(database)/documents/promotion_payment_refs/$(request.resource.data.paymentProvider + '_' + request.resource.data.paymentRef))
-        && getAfter(/databases/$(database)/documents/promotion_payment_refs/$(request.resource.data.paymentProvider + '_' + request.resource.data.paymentRef)).data.requestId == reqId
-        && existsAfter(/databases/$(database)/documents/admin_audit_log/$('promo_' + reqId + '_activate'));
-      // admin rejects (payment not found / wrong amount): audit record required
-      allow update: if isAdmin()
-        && resource.data.status == 'pending'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','verifiedBy','verifiedAt','rejectReason'])
-        && request.resource.data.status == 'rejected'
-        && request.resource.data.verifiedBy == request.auth.uid
-        && request.resource.data.rejectReason is string && request.resource.data.rejectReason.size() >= 5
-        && existsAfter(/databases/$(database)/documents/admin_audit_log/$('promo_' + reqId + '_reject'));
+      // [SECURITY HARDENING PHASE 1 · F1] admin decisions (activate / reject) are written by adminPromotionDecide only.
       allow delete: if false;
     }
     // One document per provider transaction id: the same payment can never activate two promotions.
     match /promotion_payment_refs/{ref} {
       allow read: if isAdmin();
-      allow create: if isAdmin() && launchOn('promotionsManual')
-        && request.resource.data.keys().hasOnly(['requestId','amount','verifiedBy','verifiedAt'])
-        && request.resource.data.verifiedBy == request.auth.uid
-        && request.resource.data.verifiedAt is string
-        && existsAfter(/databases/$(database)/documents/promotion_requests/$(request.resource.data.requestId))
-        && getAfter(/databases/$(database)/documents/promotion_requests/$(request.resource.data.requestId)).data.status == 'active'
-        && getAfter(/databases/$(database)/documents/promotion_requests/$(request.resource.data.requestId)).data.paymentProvider + '_'
-           + getAfter(/databases/$(database)/documents/promotion_requests/$(request.resource.data.requestId)).data.paymentRef == ref
-        && request.resource.data.amount == getAfter(/databases/$(database)/documents/promotion_requests/$(request.resource.data.requestId)).data.amount;
+      // [SECURITY HARDENING PHASE 1 · F1] server only (adminPromotionDecide).
+      allow create: if false;
       allow update, delete: if false;
     }
 
@@ -2807,6 +2797,12 @@ service cloud.firestore {
     match /finance_reconcile_reports/{id} { allow read: if isAdmin(); allow write: if false; }
     // [OD-11 2026-11-28] rate-limit counters: server only.
     match /rate_limits/{id} { allow read, write: if false; }
+
+    // [ADMIN-CONSOLE 2026-12-29] Server-only collections: every read/write goes through admin callables (Admin SDK bypasses rules).
+    match /coupons/{code} { allow read, write: if false; }
+    // [COUPON 2026-12-29] redemptions are written only by the server (couponApply / couponRelease / settlement).
+    match /coupon_redemptions/{id} { allow read, write: if false; }
+    match /seller_violations/{id} { allow read, write: if false; }
 
     match /{document=**} { allow read, write: if false; }
   }

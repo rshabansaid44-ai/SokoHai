@@ -106,10 +106,11 @@ function variantPrice(p, variant) {
 }
 
 const SUBSCRIPTION_PRICES = { 'BASIC SELLER': 10000, 'UNLIMITED PRO': 35000, 'MONTHLY PACKAGE': 4000, 'YEARLY SAVER': 43000 };
-function boostPrice(collectionName, views, days) {
+// floor: optional minimum price from system/pricing (admin-pricing.js). Default = previous hardcoded minimums.
+function boostPrice(collectionName, views, days, floor) {
     const v = Math.max(100, Number(views) || 1000), dd = Math.max(1, Number(days) || 3);
-    if (collectionName === 'products') return Math.max(2000, Math.round(2000 * Math.pow(((v / 1000) + (dd / 3) + 1) / 3, 1.6)));
-    return Math.max(1000, Math.round(1000 * Math.pow(((v / 1000) + (dd / 7)) / 2, 1.4)));
+    if (collectionName === 'products') return Math.max(Number(floor) > 0 ? Number(floor) : 2000, Math.round(2000 * Math.pow(((v / 1000) + (dd / 3) + 1) / 3, 1.6)));
+    return Math.max(Number(floor) > 0 ? Number(floor) : 1000, Math.round(1000 * Math.pow(((v / 1000) + (dd / 7)) / 2, 1.4)));
 }
 
 module.exports = { priceDropOffer, modeUnitPrice, modeEligibility, modeQuantityLimit, variantPrice, boostPrice, SUBSCRIPTION_PRICES };

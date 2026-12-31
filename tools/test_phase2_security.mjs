@@ -16,6 +16,7 @@
  * Bila FIRESTORE_EMULATOR_HOST + FIREBASE_AUTH_EMULATOR_HOST script
  * inakataa kuendesha (BLOCKED) — kamwe haiendeshwi dhidi ya production.
  * ========================================================== */
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { generateKeyPairSync, createHash } from 'node:crypto';
@@ -485,6 +486,9 @@ async function main() {
   });
 
   /* ================= P5 — suluhu ya mgogoro (walletAdjust) ================= */
+  // [FIXTURE 2026-12-29] admin signs in with a 2nd factor (same claim real TOTP sign-in produces).
+  // The backend (admin-authority.requireMfa) is unchanged; the test below proves an admin WITHOUT it is refused.
+  const ADMIN_MFA = { uid: 'admin1', token: Object.assign({}, ADMIN.token, { firebase: { sign_in_second_factor: 'totp' } }) };
   group = 'P5 dispute payouts'; console.log('\n[' + group + ']');
   await wipe();
   for (const u of ['buyer', 'seller', 'eve']) await user(u);
@@ -493,26 +497,26 @@ async function main() {
     await paidOrder('o20', 20000);
     assert((await call('escrowRelease', 'buyer', { orderId: 'o20' })).ok, 'release');
     await db.doc('orders/o20').update({ status: 'disputed', amount: 5000000 }); // data ya zamani (kupita rules)
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 5000000, type: 'refund', ledgerKey: 'dispwin_o20_buyer' }), ['failed-precondition'], 'double pay');
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 20000, type: 'refund', ledgerKey: 'dispwin_o20_buyer' }), ['failed-precondition'], 'hata kiasi halisi');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 5000000, type: 'refund', ledgerKey: 'dispwin_o20_buyer' }), ['failed-precondition'], 'double pay');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 20000, type: 'refund', ledgerKey: 'dispwin_o20_buyer' }), ['failed-precondition'], 'hata kiasi halisi');
     eq(await bal('buyer'), 0, 'mnunuzi hakulipwa'); eq(await bal('seller'), 20000, 'muuzaji');
   });
   await test('T21 hakuna hold / kiasi ≤ 0 → suluhu inakataliwa', async () => {
     await db.doc('orders/o21').set({ buyerId: 'buyer', sellerId: 'seller', amount: 7000, status: 'disputed' });
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 7000, type: 'refund', ledgerKey: 'dispwin_o21_buyer' }), ['failed-precondition'], 'hakuna hold');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 7000, type: 'refund', ledgerKey: 'dispwin_o21_buyer' }), ['failed-precondition'], 'hakuna hold');
     await paidOrder('o21b', 7000);
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: -100, type: 'refund', ledgerKey: 'dispwin_o21b_buyer' }), ['invalid-argument'], 'hasi');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: -100, type: 'refund', ledgerKey: 'dispwin_o21b_buyer' }), ['invalid-argument'], 'hasi');
     eq(await bal('buyer'), 0, 'hakuna malipo');
   });
   await test('T22 split: jumla ≤ hold; malipo ya ziada / ya tatu yanakataliwa; winner kamili halali', async () => {
     await user('seller22'); await user('buyer22');
     await paidOrder('o22', 10000, { sellerId: 'seller22', buyerId: 'buyer22' });
     await db.doc('orders/o22').update({ status: 'split_refund_resolved' });
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer22', amountTSh: 12000, type: 'refund', ledgerKey: 'splitref_buyer_o22' }), ['failed-precondition'], 'zaidi ya hold');
-    assert((await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer22', amountTSh: 6000, type: 'refund', ledgerKey: 'splitref_buyer_o22' })).ok, 'buyer 6000');
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'seller22', amountTSh: 5000, type: 'escrow_release', ledgerKey: 'splitref_seller_o22' }), ['failed-precondition'], 'seller > remainder');
-    assert((await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'seller22', amountTSh: 4000, type: 'escrow_release', ledgerKey: 'splitref_seller_o22' })).ok, 'seller 4000');
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer22', amountTSh: 1, type: 'refund', ledgerKey: 'dispwin_o22_buyer' }), ['failed-precondition'], 'hold imetumika yote');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer22', amountTSh: 12000, type: 'refund', ledgerKey: 'splitref_buyer_o22' }), ['failed-precondition'], 'zaidi ya hold');
+    assert((await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer22', amountTSh: 6000, type: 'refund', ledgerKey: 'splitref_buyer_o22' })).ok, 'buyer 6000');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'seller22', amountTSh: 5000, type: 'escrow_release', ledgerKey: 'splitref_seller_o22' }), ['failed-precondition'], 'seller > remainder');
+    assert((await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'seller22', amountTSh: 4000, type: 'escrow_release', ledgerKey: 'splitref_seller_o22' })).ok, 'seller 4000');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer22', amountTSh: 1, type: 'refund', ledgerKey: 'dispwin_o22_buyer' }), ['failed-precondition'], 'hold imetumika yote');
     const h = await get('escrow_holds/order_o22');
     eq(h.disputePaid, 10000, 'disputePaid'); eq(h.releasedFor, 'admin_dispute', 'releasedFor');
     eq(await bal('buyer22'), 6000, 'buyer'); eq(await bal('seller22'), 4000, 'seller');
@@ -521,17 +525,25 @@ async function main() {
     assert(!er.ok || er.data.already, 'hakuna release baada ya suluhu'); eq(await bal('seller22'), 4000, 'seller hakuongezwa');
     await paidOrder('o22w', 8000);
     await db.doc('orders/o22w').update({ status: 'refunded_by_admin' });
-    assert((await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 8000, type: 'refund', ledgerKey: 'dispwin_o22w_buyer' })).ok, 'winner buyer halali');
+    assert((await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 8000, type: 'refund', ledgerKey: 'dispwin_o22w_buyer' })).ok, 'winner buyer halali');
     eq(await bal('buyer'), 8000, 'buyer +8000');
-    const rep = await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 8000, type: 'refund', ledgerKey: 'dispwin_o22w_buyer' });
+    const rep = await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 8000, type: 'refund', ledgerKey: 'dispwin_o22w_buyer' });
     assert(rep.ok && rep.data.already, 'replay = already'); eq(await bal('buyer'), 8000, 'mara moja');
   });
   await test('T23 mpokeaji lazima alingane na nafasi (buyer/seller) ya escrow', async () => {
     await paidOrder('o23', 9000);
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'eve', amountTSh: 9000, type: 'refund', ledgerKey: 'dispwin_o23_buyer' }), ['permission-denied'], 'eve kama buyer');
-    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 9000, type: 'escrow_release', ledgerKey: 'dispwin_o23_seller' }), ['permission-denied'], 'buyer kama seller');
-    assert((await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)',  docId: 'seller', amountTSh: 9000, type: 'escrow_release', ledgerKey: 'dispwin_o23_seller' })).ok, 'seller halali');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'eve', amountTSh: 9000, type: 'refund', ledgerKey: 'dispwin_o23_buyer' }), ['permission-denied'], 'eve kama buyer');
+    denied(await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'buyer', amountTSh: 9000, type: 'escrow_release', ledgerKey: 'dispwin_o23_seller' }), ['permission-denied'], 'buyer kama seller');
+    assert((await call('walletAdjust', ADMIN_MFA, { note: 'Uamuzi wa admin (test)',  docId: 'seller', amountTSh: 9000, type: 'escrow_release', ledgerKey: 'dispwin_o23_seller' })).ok, 'seller halali');
     eq(await bal('eve'), 0, 'eve');
+  });
+
+  await test('T23b admin bila MFA hawezi kulipa suluhu hata kiasi halali (gate ya backend haijalegezwa)', async () => {
+    await paidOrder('o23b', 9500);
+    await db.doc('orders/o23b').update({ status: 'refunded_by_admin' });
+    const before = await bal('eve');
+    denied(await call('walletAdjust', ADMIN, { note: 'Uamuzi wa admin (test)', docId: 'eve', amountTSh: 9500, type: 'refund', ledgerKey: 'dispwin_o23b_eve' }), ['failed-precondition'], 'admin bila MFA');
+    eq(await bal('eve'), before, 'hakuna malipo bila MFA (delta)');
   });
 
   /* ================= P6 — deliveryAccept / token / rules za safari ================= */

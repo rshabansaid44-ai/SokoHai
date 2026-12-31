@@ -102,20 +102,22 @@ try {
   ok((await fetch(base + '/listing_reports/' + R, { headers: { Authorization: 'Bearer ' + seller } })).status === 403, 'the reported seller cannot read who reported');
   ok((await patch('listing_reports/' + R, admin, { status: 'dismissed', resolvedBy: A, resolvedAt: now(), resolution: 'Si kosa' })).status === 200, 'admin resolves the report');
 
-  // ---- admin moderation (browser fallback with audit) ----
+  // ---- admin moderation [SECURITY HARDENING PHASE 1 · F1, 2026-12-30] ----
+  // The browser may no longer hide/restore a listing or write its own audit record. The server callable
+  // adminModerateListing does both (role check + MFA + audit in one write); see test_security_hardening_phase1_emulator.mjs.
   ok((await patch('products/' + P, admin, { adminHidden: true, moderationStatus: 'hidden', moderatedBy: A, moderatedAt: now(), lastChangedBy: A, lastChangedAt: now() })).status === 403, 'admin hide without an audit record refused');
   const mod = 'mod_' + P + '_x1';
   ok((await commit(admin, [
     { create: 'admin_audit_log/' + mod, data: { actorUid: A, actorRole: 'admin', via: 'browser', action: 'LISTING_HIDE', reason: 'Ripoti ya utapeli', createdAt: now(), targetId: P } },
-    { update: 'products/' + P, data: { adminHidden: true, moderationStatus: 'hidden', moderatedBy: A, moderatedAt: now(), moderationAuditId: mod, lastChangedBy: A, lastChangedAt: now() } }])).status === 200, 'admin hides a listing with an audit record in the same write');
-  ok((await fetch(base + '/products/' + P).then(r => r.json())).fields.adminHidden.booleanValue === true, 'hidden flag is on the public document (feeds skip it)');
+    { update: 'products/' + P, data: { adminHidden: true, moderationStatus: 'hidden', moderatedBy: A, moderatedAt: now(), moderationAuditId: mod, lastChangedBy: A, lastChangedAt: now() } }])).status === 403, 'F1: admin cannot hide a listing from the browser, even with its own audit record (server callable only)');
+  ok(((await fetch(base + '/products/' + P).then(r => r.json())).fields || {}).adminHidden?.booleanValue !== true, 'listing stays visible: the browser could not hide it');
   ok((await patch('products/' + P, seller, { adminHidden: false })).status === 403, 'seller cannot lift the moderation flag');
   ok((await create('admin_audit_log/mod_fake_' + T, seller, { actorUid: S, actorRole: 'admin', via: 'browser', action: 'LISTING_RESTORE', reason: 'mimi mwenyewe', createdAt: now() })).status === 403, 'a seller cannot write audit records');
   ok((await patch('admin_audit_log/' + mod, admin, { reason: 'imebadilishwa' })).status === 403, 'audit records are append-only');
   const mod2 = 'mod_' + P + '_x2';
   ok((await commit(admin, [
     { create: 'admin_audit_log/' + mod2, data: { actorUid: A, actorRole: 'admin', via: 'browser', action: 'LISTING_RESTORE', reason: 'Imekaguliwa, sawa', createdAt: now(), targetId: P } },
-    { update: 'products/' + P, data: { adminHidden: false, moderationStatus: 'active', moderatedBy: A, moderatedAt: now(), moderationAuditId: mod2, lastChangedBy: A, lastChangedAt: now() } }])).status === 200, 'admin restores the listing with an audit record');
+    { update: 'products/' + P, data: { adminHidden: false, moderationStatus: 'active', moderatedBy: A, moderatedAt: now(), moderationAuditId: mod2, lastChangedBy: A, lastChangedAt: now() } }])).status === 403, 'F1: admin cannot restore a listing from the browser either (server callable only)');
 
   // ---- paid promotions (manual verification) ----
   const Q = 'PRM-' + T.toUpperCase().replace(/[^A-Z0-9]/g, '') + 'AA';
@@ -140,8 +142,8 @@ try {
   ok((await commit(admin, activation(REF, 'promo_' + Q + '_activate').filter(w => !String(w.create || '').startsWith('admin_audit_log')))).status === 403, 'activation without an audit record refused');
   ok((await commit(admin, activation(REF, 'promo_' + Q + '_activate').filter(w => !String(w.create || '').startsWith('promotion_payment_refs')))).status === 403, 'activation without reserving the payment reference refused');
   ok((await commit(admin, activation(REF, 'promo_' + Q + '_activate', { boostDays: 30 }))).status === 403, 'activation that boosts longer than paid refused');
-  const actR = await commit(admin, activation(REF, 'promo_' + Q + '_activate')); if (actR.status !== 200) console.log(actR.body.slice(0, 1500));
-  ok(actR.status === 200, 'admin activates after verification: request + payment ref + audit + boost in one write');
+  const actR = await commit(admin, activation(REF, 'promo_' + Q + '_activate'));
+  ok(actR.status === 403, 'F1: admin cannot activate a promotion from the browser (server callable adminPromotionDecide only: request + payment ref + audit + boost in one transaction)');
   ok((await patch('products/' + P, seller, { title: 'Kitenge (boosted)', updatedAt: now() })).status === 200, 'boosted listing still editable by its owner (boost fields unchanged)');
   ok((await patch('products/' + P, seller, { boostDays: 30 })).status === 403, 'owner cannot extend the paid boost');
   // replay: a second request paid with the SAME transaction id
@@ -156,7 +158,7 @@ try {
   ok((await patch('promotion_requests/' + Q, admin, { status: 'pending' })).status === 403, 'an active promotion cannot be reset to pending (no re-activation)');
   ok((await commit(admin, [
     { update: 'promotion_requests/' + Q2, data: { status: 'rejected', verifiedBy: A, verifiedAt: at, rejectReason: 'Malipo hayakupatikana' } },
-    { create: 'admin_audit_log/promo_' + Q2 + '_reject', data: { actorUid: A, actorRole: 'admin', via: 'browser', action: 'PROMOTION_REJECTED', reason: 'Malipo hayakupatikana', createdAt: at, targetId: Q2 } }])).status === 200, 'admin rejects an unpaid request with an audit record');
+    { create: 'admin_audit_log/promo_' + Q2 + '_reject', data: { actorUid: A, actorRole: 'admin', via: 'browser', action: 'PROMOTION_REJECTED', reason: 'Malipo hayakupatikana', createdAt: at, targetId: Q2 } }])).status === 403, 'F1: admin cannot reject a promotion from the browser (server callable adminPromotionDecide only)');
   ok((await fetch(base + '/promotion_payment_refs/mpesa_' + REF + '', { headers: { Authorization: 'Bearer ' + seller } })).status === 403, 'payment references are admin-only');
   // switch off
   await seed('system/launch', Object.assign({}, OFF, { promotionsManual: false }));

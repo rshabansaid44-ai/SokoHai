@@ -5,6 +5,7 @@
  * (super admin only), suspension, required reasons and the audit trail.
  *   firebase emulators:exec --only firestore,auth --project demo-sokohai "node tools/test_admin_agent_authority.mjs"
  */
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,8 +26,10 @@ const eq = (a, b, m) => { if (a !== b) throw new Error('assert: ' + m + ' (got '
 const who = (uid, email, extra) => ({ uid, token: Object.assign({ uid, email, email_verified: true }, extra || {}) });
 const OWNER = who('owner', 'owner@sokohai.test'), OPS = who('ops', 'ops@sokohai.test');
 const withMfa = (auth) => Object.assign({}, auth, { token: Object.assign({}, auth.token, { firebase: { sign_in_second_factor: 'totp' } }) });
+// [SECURITY HARDENING PHASE 1] a synthetic token stands for a sign-in made at call time (real ID tokens always carry auth_time).
 async function call(name, auth, data) {
-  try { return { ok: true, data: await fns[name].run({ data, auth, rawRequest: { headers: {} } }) }; }
+  const fresh = auth && { ...auth, token: { ...auth.token, auth_time: Math.floor(Date.now() / 1000) } };
+  try { return { ok: true, data: await fns[name].run({ data, auth: fresh, rawRequest: { headers: {} } }) }; }
   catch (e) { return { ok: false, code: e.code, message: e.message }; }
 }
 const get = async (p) => (await db.doc(p).get()).data() || {};
@@ -78,20 +81,22 @@ await test('suspending the agent stops agent tools; reason required', async () =
 
 console.log('\n[Admin roles & accounts]');
 await test('only a super admin with MFA grants roles; scoped finance role stays least-privileged and attempts are audited', async () => {
-  const byOps = await call('adminSetRole', withMfa(OPS), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya' });
+  const byOps = await call('adminSetRole', withMfa(OPS), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya', confirm: 'victim' });
   assert(!byOps.ok && byOps.code === 'permission-denied', 'ordinary admin cannot grant roles');
-  const noMfa = await call('adminSetRole', OWNER, { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya' });
+  const noMfa = await call('adminSetRole', OWNER, { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya', confirm: 'victim' });
   assert(!noMfa.ok && noMfa.code === 'failed-precondition', 'role assignment requires an MFA-authenticated token');
-  const r = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya wa operesheni' });
+  const r = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'admin', reason: 'Msaidizi mpya wa operesheni', confirm: 'victim' });
   assert(r.ok, r.message); eq((await admin.auth().getUser('victim')).customClaims.admin, true, 'claim set');
-  assert((await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'none', reason: 'Ameondoka kazini' })).ok, 'revoke');
-  const financeGrant = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'financeAdmin', reason: 'Majukumu ya fedha pekee' });
+  assert((await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'none', reason: 'Ameondoka kazini', confirm: 'victim' })).ok, 'revoke');
+  const financeGrant = await call('adminSetRole', withMfa(OWNER), { uid: 'victim', role: 'financeAdmin', reason: 'Majukumu ya fedha pekee', confirm: 'victim' });
   assert(financeGrant.ok, financeGrant.message);
   const financeClaims = (await admin.auth().getUser('victim')).customClaims || {};
   eq(financeClaims.role, 'financeAdmin', 'scoped role claim'); eq(financeClaims.admin, undefined, 'scoped role has no broad admin claim');
-  const finance = who('victim', 'victim@example.test', { role: 'financeAdmin', admin: true });
+  // the token issued after the grant carries the server's authorization epoch (mergeClaims); a stale token would not
+  const grantEpoch = ((await db.doc('authz_epochs/victim').get()).data() || {}).epoch;
+  const finance = who('victim', 'victim@example.test', { role: 'financeAdmin', admin: true, authzEpoch: grantEpoch });
   const financePolicy = await call('adminSetEscrowPolicy', finance, { escrow: { autoReleaseAfterDeliveryHours: 72 }, reason: 'Fedha haiwezi kubadili sera kuu' });
-  assert(!financePolicy.ok && financePolicy.code === 'permission-denied', 'Finance Admin cannot perform Super Admin operations');
+  assert(!financePolicy.ok && financePolicy.code === 'permission-denied', 'Finance Admin cannot perform Super Admin operations: ' + (financePolicy.ok ? 'ALLOWED' : financePolicy.code + ' ' + financePolicy.message));
   const roleAudit = await db.collection('admin_audit_log').where('action', '==', 'ROLE_SET').get();
   const rows = roleAudit.docs.map(doc => doc.data());
   assert(rows.some(row => row.result === 'denied' && row.actorUid === 'ops'), 'rejected role assignment audited');
@@ -135,8 +140,11 @@ await test('escrow policy: super admin only, reason, bounds, audit before/after'
   assert(escrowRows.some(row => row.result === 'denied' && row.actorUid === 'owner'), 'rejected MFA attempt audited');
   assert(escrowRows.filter(row => row.result === 'success').length === 2, 'successful policy changes audited');
 });
-await test('audit log is readable by admin query only', async () => {
-  const r = await call('adminAuditQuery', OPS, { limit: 50 }); assert(r.ok, r.message);
+await test('audit log is readable by an explicit audit role only (plain admin refused)', async () => {
+  // [PHASE 1 FINAL 2026-12-30] plain admin has no audit.read by default; finance admin has it explicitly
+  const FIN = who('fin', 'fin@sokohai.test', { role: 'financeAdmin', admin: true });
+  const plain = await call('adminAuditQuery', OPS, { limit: 5 }); assert(!plain.ok && plain.code === 'permission-denied', 'plain admin refused: ' + (plain.code || '') + ' ' + (plain.message || ''));
+  const r = await call('adminAuditQuery', FIN, { limit: 50 }); assert(r.ok, 'finance admin audit query: ' + (r.code || '') + ' ' + (r.message || ''));
   const n = await call('adminAuditQuery', who('victim', 'v@u.test'), { limit: 5 }); assert(!n.ok, 'non-admin denied');
 });
 

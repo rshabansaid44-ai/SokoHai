@@ -290,45 +290,26 @@ async function openPromotionSheet(productId) {
 }
 
 /* ---------------- 6. admin: reports, promotions, browser moderation ---------------- */
+/* [SECURITY HARDENING PHASE 1 2026-12-30 · F1] Browser no longer writes audit records or promotion decisions.
+ * Every decision goes through a server callable that checks the role, requires MFA, writes admin_audit_log,
+ * and applies the change in one transaction (adminModerateListing / adminPromotionDecide). */
 async function moderateProduct(productId, action, reason) {
     const who = uid(); if (!who) throw new Error('Ingia kwanza.');
     const id = String(productId || ''); if (!/^[A-Za-z0-9_-]{1,150}$/.test(id)) throw new Error('ID ya tangazo si sahihi.');
     if (String(reason || '').trim().length < 5) throw new Error('Sababu ni fupi mno.');
-    const now = nowIso(), hide = action === 'hide', auditId = 'mod_' + id + '_' + Date.now().toString(36);
-    const b = skh.writeBatch(skh.db);
-    b.set(skh.doc(skh.db, 'admin_audit_log', auditId), { actorUid: who, actorRole: 'admin', via: 'browser', action: hide ? 'LISTING_HIDE' : 'LISTING_RESTORE',
-        reason: String(reason).trim().slice(0, 500), createdAt: now, targetCollection: 'products', targetId: id });
-    b.update(skh.doc(skh.db, 'products', id), { adminHidden: hide, moderationStatus: hide ? 'hidden' : 'active', moderatedAt: now, moderatedBy: who,
-        moderationAuditId: auditId, lastChangedBy: who, lastChangedAt: now });
-    await b.commit();
-    return { ok: true, auditId };
+    if (action !== 'hide' && action !== 'restore') throw new Error('Kitendo si sahihi.');
+    return skh.wrapCallable('adminModerateListing')({ collection: 'products', id, action, reason: String(reason).trim() });
 }
 async function activatePromotion(reqId, provider, paymentRef, note) {
     const who = uid(); if (!who) throw new Error('Ingia kwanza.');
     const ref = String(paymentRef || '').trim().toUpperCase();
     if (!/^[A-Z0-9-]{6,40}$/.test(ref)) throw new Error('Namba ya muamala si sahihi (herufi/namba 6-40).');
-    const s = await skh.getDoc(skh.doc(skh.db, 'promotion_requests', reqId)); if (!s.exists()) throw new Error('Ombi halipo.');
-    const r = s.data(); if (r.status !== 'pending') throw new Error('Ombi hili si "pending" tena.');
-    const now = new Date(), at = now.toISOString(), exp = new Date(now.getTime() + Number(r.days) * 86400000).toISOString();
-    const b = skh.writeBatch(skh.db);
-    b.update(skh.doc(skh.db, 'promotion_requests', reqId), { status: 'active', paymentRef: ref, paymentProvider: provider, verifiedBy: who, verifiedAt: at, activatedAt: at, expiresAt: exp });
-    b.set(skh.doc(skh.db, 'promotion_payment_refs', provider + '_' + ref), { requestId: reqId, amount: r.amount, verifiedBy: who, verifiedAt: at });
-    b.set(skh.doc(skh.db, 'admin_audit_log', 'promo_' + reqId + '_activate'), { actorUid: who, actorRole: 'admin', via: 'browser', action: 'PROMOTION_ACTIVATED',
-        reason: String(note || 'Malipo yamethibitishwa kwenye rekodi rasmi').slice(0, 500), createdAt: at, targetCollection: 'promotion_requests', targetId: reqId,
-        productId: r.productId, amount: r.amount, paymentProvider: provider, paymentRef: ref });
-    b.update(skh.doc(skh.db, 'products', r.productId), { isBoosted: true, boostDays: r.days, boostedAt: at, boostExpiresAt: exp, boostPaidRef: reqId, boostPlacement: r.kind,
-        lastChangedBy: who, lastChangedAt: at });
-    await b.commit();
-    return { ok: true, expiresAt: exp };
+    return skh.wrapCallable('adminPromotionDecide')({ requestId: String(reqId || ''), decision: 'activate', provider, paymentRef: ref, note: note || undefined });
 }
 async function rejectPromotion(reqId, reason) {
     const who = uid(); if (!who) throw new Error('Ingia kwanza.');
     if (String(reason || '').trim().length < 5) throw new Error('Andika sababu (angalau herufi 5).');
-    const at = nowIso(), b = skh.writeBatch(skh.db);
-    b.update(skh.doc(skh.db, 'promotion_requests', reqId), { status: 'rejected', verifiedBy: who, verifiedAt: at, rejectReason: String(reason).trim().slice(0, 500) });
-    b.set(skh.doc(skh.db, 'admin_audit_log', 'promo_' + reqId + '_reject'), { actorUid: who, actorRole: 'admin', via: 'browser', action: 'PROMOTION_REJECTED',
-        reason: String(reason).trim().slice(0, 500), createdAt: at, targetCollection: 'promotion_requests', targetId: reqId });
-    await b.commit();
+    return skh.wrapCallable('adminPromotionDecide')({ requestId: String(reqId || ''), decision: 'reject', reason: String(reason).trim() });
 }
 async function resolveReport(rid, status, resolution) {
     const who = uid(); if (!who) throw new Error('Ingia kwanza.');
@@ -361,10 +342,7 @@ window.skhLaunchAdmin = {
             const s = await skh.getDoc(skh.doc(skh.db, 'listing_reports', rid)); if (!s.exists()) throw new Error('Ripoti haipo.');
             const r = s.data();
             if (what === 'hide') { const reason = await askText('Sababu ya kuficha tangazo (itahifadhiwa):'); if (reason.length < 5) { say('Sababu ni fupi mno.'); return; }
-                let done = false;
-                try { await skh.wrapCallable('adminModerateListing')({ collection: 'products', id: r.productId, action: 'hide', reason }); done = true; }
-                catch (e) { const k = skh.fnErrorKind ? skh.fnErrorKind(e) : 'server'; if (k !== 'missing' && k !== 'unreachable') throw e; }
-                if (!done) await moderateProduct(r.productId, 'hide', reason);
+                await moderateProduct(r.productId, 'hide', reason);
                 await resolveReport(rid, 'actioned', reason);
             } else await resolveReport(rid, 'dismissed', 'Si kosa');
             say('Imehifadhiwa.'); rerender();

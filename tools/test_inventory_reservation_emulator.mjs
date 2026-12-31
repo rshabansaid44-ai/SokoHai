@@ -10,6 +10,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 if (!process.env.FIRESTORE_EMULATOR_HOST) { console.error('BLOCKED: emulator required'); process.exit(2); }
 const PROJECT = 'demo-sokohai';
@@ -25,10 +26,10 @@ let pass = 0, fail = 0; const fails = [];
 async function test(n, fn) { try { await fn(); pass++; console.log('  PASS ' + n); } catch (e) { fail++; fails.push(n + ': ' + e.message); console.log('  FAIL ' + n + '\n       ' + e.message); } }
 const assert = (c, m) => { if (!c) throw new Error('assert: ' + m); };
 const eq = (a, b, m) => { if (a !== b) throw new Error('assert: ' + m + ' (got ' + JSON.stringify(a) + ', want ' + JSON.stringify(b) + ')'); };
-const who = (uid, email, extra = {}) => ({ uid, token: Object.assign({ uid, email, email_verified: true }, extra) });
+const who = (uid, email, extra = {}) => ({ uid, token: Object.assign({ uid, email, email_verified: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'totp' } }, extra) });
 const SELLER = who('seller1', 'seller1@sokohai.test');
 const BUYER = who('buyer1', 'buyer1@sokohai.test');
-const ADMIN = who('ops', 'ops@sokohai.test');
+const ADMIN = who('ops', 'ops@sokohai.test', { admin: true, role: 'financeAdmin' }); // [PHASE 1 F4] refunds are Finance, not plain admin
 async function call(name, auth, data) {
   try { return { ok: true, data: await fns[name].run({ data, auth, rawRequest: { headers: {} } }) }; }
   catch (e) { return { ok: false, code: e.code, message: e.message }; }

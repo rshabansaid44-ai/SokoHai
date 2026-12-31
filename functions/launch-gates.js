@@ -35,6 +35,8 @@ const CALLABLE_FEATURE = {
     // escrow / SokoPay
     escrowRelease: 'escrow', sokopayReleaseLink: 'escrow', sokopayLinkWalletPay: 'escrow', disputeOpen: 'escrow', adminResolveDispute: 'escrow',
     adminPaymentReviewResolve: 'escrow', confirmDelivery: 'escrow', refundOrder: 'escrow',
+    // coupons (redemption at checkout)
+    couponApply: 'coupons', couponRelease: 'coupons',
     // checkout
     orderWalletPay: 'checkout', serviceOrderWalletPay: 'checkout', pesapalCheckout: 'checkout', pesapalTransactionStatus: 'checkout',
     orderDeliveryCodeIssue: 'checkout', orderConfirmDelivery: 'checkout', negotiationOrderAction: 'checkout', adminApproveOrderPrice: 'checkout',

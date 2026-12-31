@@ -5,6 +5,7 @@
  *   firebase emulators:exec --only firestore,auth --project demo-sokohai "node tools/test_commerce_modes.mjs"
  * Exits 2 (BLOCKED) without the emulator; never touches production.
  */
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

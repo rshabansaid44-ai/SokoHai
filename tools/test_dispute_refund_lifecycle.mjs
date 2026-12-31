@@ -8,6 +8,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './lib/synthetic_auth.mjs'; // [SECURITY HARDENING PHASE 1] test harness: synthetic-uid Auth lookups
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) { console.error('BLOCKED: emulators zinahitajika.'); process.exit(2); }
 const PROJECT = process.env.GCLOUD_PROJECT || 'demo-sokohai';
@@ -22,10 +23,10 @@ async function test(name, fn) { try { await fn(); pass++; console.log('  PASS ' 
 const eq = (a, b, m) => { if (a !== b) throw new Error(m + ' (got ' + JSON.stringify(a) + ', want ' + JSON.stringify(b) + ')'); };
 const ok = (c, m) => { if (!c) throw new Error(m); };
 async function call(name, uid, data, extra) {
-  try { return { ok: true, data: await fns[name].run({ data: data || {}, auth: uid ? { uid, token: Object.assign({ uid, email: uid + '@u.test', email_verified: true }, extra || {}) } : undefined, rawRequest: { headers: {} }, acceptsStreaming: false }) }; }
+  try { return { ok: true, data: await fns[name].run({ data: data || {}, auth: uid ? { uid, token: Object.assign({ uid, email: uid + '@u.test', email_verified: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_second_factor: 'totp' } }, extra || {}) } : undefined, rawRequest: { headers: {} }, acceptsStreaming: false }) }; }
   catch (e) { return { ok: false, code: e && e.code, message: e && e.message }; }
 }
-const ADM = { admin: true, firebase: { sign_in_second_factor: 'totp' } }; // [ADMIN MFA 2026-12-24] admin dispute resolution now requires a 2nd factor
+const ADM = { role: 'financeAdmin', firebase: { sign_in_second_factor: 'totp' } }; // [ADMIN MFA 2026-12-24] admin dispute resolution now requires a 2nd factor
 const bal = async (u) => Number(((await db.doc('users/' + u).get()).data() || {}).walletBalance || 0);
 const O = 'drl1', B = 'drlBuyer', S = 'drlSeller', X = 'drlEve', AMT = 23500;
 

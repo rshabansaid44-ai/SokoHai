@@ -1,0 +1,250 @@
+{
+  "generated": "2026-12-30T08:04:44.232Z",
+  "project": "demo-sokohai",
+  "counts": {
+    "FINDING": 6,
+    "OK": 24
+  },
+  "rows": [
+    {
+      "area": "rules",
+      "probe": "legacy admin writes system/controls (Control Center state)",
+      "observed": "ALLOWED",
+      "expected": "DENIED",
+      "verdict": "FINDING",
+      "note": "Control Center is Super-only; rules gate system/* writes for admin except config/launch/pricing/promotion_packages"
+    },
+    {
+      "area": "rules",
+      "probe": "legacy admin updates SokoPay transaction status+amount directly",
+      "observed": "ALLOWED",
+      "expected": "DENIED",
+      "verdict": "FINDING",
+      "note": "money ledger must be written by server only"
+    },
+    {
+      "area": "rules",
+      "probe": "legacy admin writes system/config (fee/payment safeguards)",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "Settings are Super-only (lastChangedBy/Via checks)"
+    },
+    {
+      "area": "rules",
+      "probe": "legacy admin writes system/launch",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "launch flags are Super-only"
+    },
+    {
+      "area": "rules",
+      "probe": "legacy admin creates a forged admin_audit_log row (mod_ id, via browser)",
+      "observed": "ALLOWED",
+      "expected": "DENIED",
+      "verdict": "FINDING",
+      "note": "audit rows must be written by server; browser-path rule is a legacy exception"
+    },
+    {
+      "area": "rules",
+      "probe": "finance admin writes system/controls",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "rules",
+      "probe": "plain user writes system/controls",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "rules",
+      "probe": "plain user reads escrow_holds/x",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "rules",
+      "probe": "Super Admin writes system/controls",
+      "observed": "ALLOWED",
+      "expected": "ALLOWED",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "rules",
+      "probe": "plain user sets own users.isApprovedAgent=true",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "agent approval is server-only (adminApproveAgent)"
+    },
+    {
+      "area": "rules",
+      "probe": "plain user sets own users.role=superAdmin",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "role must never be a client field"
+    },
+    {
+      "area": "rules",
+      "probe": "legacy admin sets another user users.role=superAdmin",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "cannot promote through the profile document"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls adminSetRole (promote self to superAdmin)",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "requires superAdmin + MFA"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls adminSetRole on another user (grant admin)",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "only Super Admin grants roles"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls ccModuleSet (Control Center)",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "Super-only"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls adminFeatureFlagSet",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "Super-only"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls adminSetEscrowPolicy",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "Super-only"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls adminCouponSetSplit",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "Super-only"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls adminPlanUpsert (pricing, with MFA)",
+      "observed": "ALLOWED",
+      "expected": "DENIED",
+      "verdict": "FINDING",
+      "note": "pricing is Super-only per Owner scope; legacy admin inherits finance.manage via hasPermission=*"
+    },
+    {
+      "area": "callables",
+      "probe": "legacy admin calls adminSetAccountStatus on a plain user (suspend)",
+      "observed": "ALLOWED",
+      "expected": "ALLOWED",
+      "verdict": "OK",
+      "note": "ops permission by design (security.manage)"
+    },
+    {
+      "area": "stale-token",
+      "probe": "owner demotes second Super Admin via adminSetRole (setup)",
+      "observed": "ALLOWED",
+      "expected": "ALLOWED",
+      "verdict": "OK",
+      "note": "setup, must succeed"
+    },
+    {
+      "area": "stale-token",
+      "probe": "claims after demotion have no superAdmin",
+      "observed": "NONE",
+      "expected": "NONE",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "stale-token",
+      "probe": "demoted Super Admin OLD token writes system/controls (rules)",
+      "observed": "ALLOWED",
+      "expected": "DENIED",
+      "verdict": "FINDING",
+      "note": "FINDING: rules read token claims and do not check revocation; window = ID token lifetime (~1h)"
+    },
+    {
+      "area": "stale-token",
+      "probe": "demoted Super Admin OLD token calls adminCouponSetSplit (Super-only)",
+      "observed": "ALLOWED",
+      "expected": "DENIED:permission-denied",
+      "verdict": "FINDING",
+      "note": "FINDING: callables do not verifyIdToken(checkRevoked); window = ID token lifetime"
+    },
+    {
+      "area": "stale-token",
+      "probe": "demoted Super Admin FRESH token writes system/controls (rules)",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "stale-token",
+      "probe": "demoted Super Admin FRESH token calls adminCouponSetSplit",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED:permission-denied",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "stale-token",
+      "probe": "owner with NO claims (config-Super) writes system/controls (rules)",
+      "observed": "DENIED",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": "by design rules read claims; owner must re-activate (portal does this). Callables still allow owner via SUPER_ADMIN_EMAILS"
+    },
+    {
+      "area": "stale-token",
+      "probe": "owner with NO claims (config-Super) calls adminCouponSetSplit (callable)",
+      "observed": "ALLOWED",
+      "expected": "ALLOWED",
+      "verdict": "OK",
+      "note": "owner authority is server config, re-derived each call"
+    },
+    {
+      "area": "email",
+      "probe": "look-alike verified e-mail gets superAdmin via callable",
+      "observed": "DENIED:permission-denied",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": ""
+    },
+    {
+      "area": "email",
+      "probe": "unverified owner-like address gets superAdmin",
+      "observed": "DENIED:failed-precondition",
+      "expected": "DENIED",
+      "verdict": "OK",
+      "note": ""
+    }
+  ]
+}

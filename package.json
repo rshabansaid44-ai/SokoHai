@@ -66,7 +66,7 @@
     "test:designer": "node tools/test_unified_ad_designer.mjs",
     "test:business-context": "node tools/test_business_store_context.mjs",
     "local": "npm --prefix functions install --no-audit --no-fund && node functions/local-server.js",
-    "test:emulator": "firebase emulators:exec --only firestore,auth --project demo-sokohai \"node tools/test_phase1_security.mjs && node tools/test_phase2_security.mjs && node tools/test_phase3_security.mjs && node tools/test_repair_rules.mjs && node tools/test_commerce_modes.mjs && node tools/test_admin_agent_authority.mjs && node tools/test_user_cards.mjs && node tools/test_upload_signing.mjs\"",
+    "test:emulator": "firebase emulators:exec --only firestore,auth --project demo-sokohai \"node tools/test_phase1_security.mjs && node tools/test_phase2_security.mjs && node tools/test_phase3_security.mjs && node tools/test_repair_rules.mjs && node tools/test_commerce_modes.mjs && node tools/test_admin_agent_authority.mjs && node tools/test_user_cards.mjs && node tools/test_upload_signing.mjs && node tools/test_order_wallet_pay.mjs && node tools/test_coupon_redemption_emulator.mjs && node tools/test_admin_console_emulator.mjs && node tools/test_owner_super_admin_emulator.mjs && node tools/test_control_center_emulator.mjs && node tools/test_owner_activation_emulator.mjs && node tools/test_security_hardening_phase1_emulator.mjs\"",
     "build:dist": "node tools/build_dist.mjs --check",
     "test:browser:taxonomy": "node tools/product_preview_server.mjs & sleep 2 && node tools/test_taxonomy_all_leaf_browser.mjs && node tools/test_taxonomy_family_variants.mjs; kill %1",
     "pesapal:sandbox": "node tools/pesapal_sandbox_check.mjs",
@@ -110,7 +110,9 @@
     "test:chat-layout": "node tools/test_chat_layout_overflow.mjs",
     "test:chat-states": "node tools/test_chat_states.mjs",
     "test:chat-space": "node tools/test_chat_space_budget.mjs",
-    "test:nav-card": "node tools/test_nav_card_balance.mjs"
+    "test:nav-card": "node tools/test_nav_card_balance.mjs",
+    "test:browser:owner-login": "node tools/test_owner_login_browser.mjs",
+    "test:emulator:hardening-phase1": "firebase emulators:exec --only firestore,auth --project demo-sokohai \"node tools/test_security_hardening_phase1_emulator.mjs\""
   },
   "dependencies": {
     "acorn": "^8.19.0",
