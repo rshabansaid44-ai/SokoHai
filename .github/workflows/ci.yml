@@ -51,7 +51,7 @@ jobs:
       # [CI 2026-12-11] `npm test` runs `python3 tools/clean_category_photos.py --check`, which imports Pillow.
       # The runner's system Python has no Pillow (and blocks pip, PEP 668), so this job failed at that step
       # on every run since the check was added. setup-python gives a pip-enabled python3 on PATH.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
