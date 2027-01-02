@@ -148,6 +148,8 @@ jobs:
         # Haizuii merge; inabaki ionekane kwenye ripoti.
         continue-on-error: true
         run: firebase emulators:exec --only firestore --project demo-sokohai "node tools/test_category_filter_emulator.mjs"
+      - name: R17 legacy stock-transfer tokens (emulator)
+        run: firebase emulators:exec --only firestore,auth --project demo-sokohai "node tools/test_stock_transfer_legacy_tokens_emulator.mjs"
 
   # ------------------------------------------------------------------
   # 5. [PILOT 2026-11-14] Browser E2E kwenye emulator — usiku + kwa mkono
