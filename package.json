@@ -115,7 +115,7 @@
     "test:emulator:hardening-phase1": "firebase emulators:exec --only firestore,auth --project demo-sokohai \"node tools/test_security_hardening_phase1_emulator.mjs\""
   },
   "dependencies": {
-    "acorn": "^8.19.0",
+    "acorn": "^8.19.2",
     "firebase": "^13.4.0",
     "firebase-tools": "^15.36.0"
   }
