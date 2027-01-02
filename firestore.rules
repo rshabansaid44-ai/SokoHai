@@ -2082,9 +2082,31 @@ service cloud.firestore {
     match /stock_transfers/{id} {
       allow read: if ownsShopRecord(resource.data)
         || (signedIn() && resource.data.get('driverId', '') == request.auth.uid);
-      allow create: if ownsShopRecord(request.resource.data);
-      allow update: if (ownsShopRecord(resource.data) || (signedIn() && resource.data.get('driverId', '') == request.auth.uid))
-        && unchanged(['shopOwnerId','productId','quantity','pickupToken','deliveryToken']);
+
+      // Token hashes, plaintext tokens, status and redemption state are server-only.
+      allow create: if ownsShopRecord(request.resource.data)
+        && request.resource.data.get('status', '') == 'awaiting_pickup'
+        && !request.resource.data.keys().hasAny([
+          'pickupToken', 'deliveryToken',
+          'pickupTokenHash', 'deliveryTokenHash',
+          'tokenExpiresAt', 'tokensIssuedAt',
+          'pickupTokenUsedAt', 'deliveryTokenUsedAt',
+          'pickupRedeemedBy', 'deliveryRedeemedBy', 'redeemedBy',
+          'legacyTokenMigratedAt', 'completedAt'
+        ]);
+
+      allow update: if (ownsShopRecord(resource.data)
+          || (signedIn() && resource.data.get('driverId', '') == request.auth.uid))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'shopOwnerId', 'productId', 'quantity', 'status',
+          'pickupToken', 'deliveryToken',
+          'pickupTokenHash', 'deliveryTokenHash',
+          'tokenExpiresAt', 'tokensIssuedAt',
+          'pickupTokenUsedAt', 'deliveryTokenUsedAt',
+          'pickupRedeemedBy', 'deliveryRedeemedBy', 'redeemedBy',
+          'completedAt', 'legacyTokenMigratedAt', 'createdAt'
+        ]);
+
       allow delete: if false;
     }
     // [J-J1 2026-11-10] Mialiko ya wafanyakazi: yanaandikwa na SERVER tu

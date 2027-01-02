@@ -307,38 +307,49 @@ window.verifyLogisticsToken = async function() {
     btnVerify.disabled = true;
 
     try {
-        // 1. Kagua kwanza kama ni Token ya Mhamisho wa Tawi (Multi-Branch Transfer - Pickup Token)
-        let qBranch = skh.query(skh.collection(skh.db, "stock_transfers"), skh.where("pickupToken", "==", token), skh.where("status", "==", "awaiting_pickup"));
-        let snapBranch = await skh.getDocs(qBranch);
+        // R17: Stock-transfer token verification is server-authoritative.
+        const inspectResponse = await skh.wrapCallable('stockTransferTokenInspect')({ token });
+        const inspection = inspectResponse?.data || inspectResponse || {};
 
-        if (!snapBranch.empty) {
-            const transDoc = snapBranch.docs[0];
-            const td = transDoc.data();
+        if (inspection.found === true) {
+            const transferId = String(inspection.transferId || '').trim();
+            const kind = String(inspection.kind || '');
 
-            sessionStorage.setItem('active_verified_ride_id', transDoc.id);
-            sessionStorage.setItem('active_verified_token_type', 'branch_pickup');
+            if (!transferId || !['pickup', 'delivery'].includes(kind)) {
+                throw new Error('Majibu ya uhakiki wa stock transfer si sahihi.');
+            }
 
-            resultBox.innerHTML = `
-                <div style="font-size:13px; color:#1e293b; line-height:1.5; text-align:left;"> <b style="color:var(--green); display:block; margin-bottom:10px; font-size:14px; text-transform:uppercase;"> Uhakiki wa Tawi Umefanikiwa!</b> <b style="display:block; font-size:15px; margin-bottom:5px;"> Mhamisho: Head Office -> ${td.destBranch}</b> <span>Bidhaa: <b>${td.productName}</b></span><br> <span>Idadi: <b>${td.quantity} Pcs</b></span> </div> `;
-            resultBox.style.display = 'block';
-            btnVerify.style.display = 'none';
-            btnRelease.style.display = 'block';
-            return;
-        }
+            const transRef = skh.doc(skh.db, "stock_transfers", transferId);
+            const transSnap = await skh.getDoc(transRef);
+            if (!transSnap.exists()) {
+                throw new Error('Rekodi ya mhamisho haipatikani.');
+            }
 
-        // 2. Kagua kama ni Delivery Token ya tawi la pili (Level 4 DT ya matawi)
-        let qBranchDelivery = skh.query(skh.collection(skh.db, "stock_transfers"), skh.where("deliveryToken", "==", token), skh.where("status", "==", "in_transit"));
-        let snapBranchDelivery = await skh.getDocs(qBranchDelivery);
+            const td = transSnap.data() || {};
+            const tokenType = kind === 'pickup' ? 'branch_pickup' : 'branch_delivery';
 
-        if (!snapBranchDelivery.empty) {
-            const transDoc = snapBranchDelivery.docs[0];
-            const td = transDoc.data();
+            sessionStorage.setItem('active_verified_ride_id', transferId);
+            sessionStorage.setItem('active_verified_token_type', tokenType);
+            sessionStorage.setItem('active_verified_stock_token', token);
 
-            sessionStorage.setItem('active_verified_ride_id', transDoc.id);
-            sessionStorage.setItem('active_verified_token_type', 'branch_delivery');
+            if (kind === 'pickup') {
+                resultBox.innerHTML = `
+                    <div style="font-size:13px; color:#1e293b; line-height:1.5; text-align:left;">
+                        <b style="color:var(--green); display:block; margin-bottom:10px; font-size:14px; text-transform:uppercase;">Uhakiki wa Tawi Umefanikiwa!</b>
+                        <b style="display:block; font-size:15px; margin-bottom:5px;">Mhamisho: Head Office -> ${td.destBranch || ''}</b>
+                        <span>Bidhaa: <b>${td.productName || ''}</b></span><br>
+                        <span>Idadi: <b>${td.quantity} Pcs</b></span>
+                    </div>`;
+            } else {
+                resultBox.innerHTML = `
+                    <div style="font-size:13px; color:#1e293b; line-height:1.5; text-align:left;">
+                        <b style="color:var(--green); display:block; margin-bottom:10px; font-size:14px; text-transform:uppercase;">Uhakiki wa Delivery Umefanikiwa!</b>
+                        <b style="display:block; font-size:15px; margin-bottom:5px;">Mapokezi: Kupokea katika ${td.destBranch || ''}</b>
+                        <span>Bidhaa: <b>${td.productName || ''}</b></span><br>
+                        <span>Idadi ya kupokelewa: <b>${td.quantity} Pcs</b></span>
+                    </div>`;
+            }
 
-            resultBox.innerHTML = `
-                <div style="font-size:13px; color:#1e293b; line-height:1.5; text-align:left;"> <b style="color:var(--green); display:block; margin-bottom:10px; font-size:14px; text-transform:uppercase;"> Uhakiki wa Delivery Umefanikiwa!</b> <b style="display:block; font-size:15px; margin-bottom:5px;"> Mapokezi: Kupokea katika ${td.destBranch}</b> <span>Bidhaa: <b>${td.productName}</b></span><br> <span>Idadi ya kupokelewa: <b>${td.quantity} Pcs</b></span> </div> `;
             resultBox.style.display = 'block';
             btnVerify.style.display = 'none';
             btnRelease.style.display = 'block';
@@ -528,44 +539,62 @@ window.releaseCargoWithToken = async function() {
 
     try {
         if (tokenType === 'branch_pickup') {
-            // Badili mhamisho kuwa 'in_transit'
-            const transRef = skh.doc(skh.db, "stock_transfers", rideId);
-            await skh.updateDoc(transRef, {
-                status: "in_transit",
-                pickupToken: "USED"
+            const token = sessionStorage.getItem('active_verified_stock_token') || '';
+            if (!token) throw new Error('Token ya pickup haipo. Hakiki tena token.');
+
+            await skh.wrapCallable('stockTransferTokenRedeem')({
+                transferId: rideId,
+                kind: 'pickup',
+                token
             });
-            alert(" mzigo umeruhusiwa kutoka Head Office! Sasa upo safarini kuelekea tawi la pili.");
+
+            alert("Mzigo umeruhusiwa kutoka Head Office! Sasa upo safarini kuelekea tawi la pili.");
         }
         else if (tokenType === 'branch_delivery') {
-            // Badili mhamisho kuwa 'completed'
+            const token = sessionStorage.getItem('active_verified_stock_token') || '';
+            if (!token) throw new Error('Token ya delivery haipo. Hakiki tena token.');
+
             const transRef = skh.doc(skh.db, "stock_transfers", rideId);
             const transSnap = await skh.getDoc(transRef);
-            if (transSnap.exists()) {
-                const td = transSnap.data();
-
-                // UKWELI WA DATA: Ongeza stock live kwenye bidhaa ya tawi la pili
-                const prodRef = skh.doc(skh.db, "products", td.productId);
-                await skh.wrapCallable('inventoryAdjust')({
-                    productId: td.productId,
-                    delta: Math.round(Number(td.quantity) || 0),
-                    movementType: 'TRANSFER',
-                    source: 'ONBOARDING_TRANSFER',
-                    reason: 'Onboarding stock transfer received',
-                    idempotencyKey: 'onboarding-receive-' + rideId,
-                    businessId: skh.currentUserData?.businessId || undefined,
-                    storeId: skh.currentUserData?.storeId || undefined
-                });
-
-                await skh.updateDoc(transRef, {
-                    status: "completed",
-                    deliveryToken: "USED",
-                    completedAt: new Date().toISOString()
-                });
-
-                await window.addActivityLog("STOCK_TRANSFER_COMPLETED", `Mhamisho umekamilika! Bidhaa ya "${td.productName}" (${td.quantity} Pcs) imepokelewa katika tawi la pili.`);
-                alert(` MZIGO UMEPOKELEWA TAWINI SALAMA!\n\nStock ya tawi la pili imeongezeka automatically kwa Pcs ${td.quantity}!`);
+            if (!transSnap.exists()) {
+                throw new Error('Rekodi ya mhamisho haipatikani.');
             }
+
+            const td = transSnap.data() || {};
+            const quantity = Math.round(Number(td.quantity) || 0);
+            if (!td.productId || quantity <= 0) {
+                throw new Error('Taarifa za bidhaa au kiasi cha mhamisho si sahihi.');
+            }
+
+            await skh.wrapCallable('stockTransferTokenRedeem')({
+                transferId: rideId,
+                kind: 'delivery',
+                token
+            });
+
+            await skh.wrapCallable('inventoryAdjust')({
+                productId: td.productId,
+                delta: quantity,
+                movementType: 'TRANSFER',
+                source: 'ONBOARDING_TRANSFER',
+                reason: 'Onboarding stock transfer received',
+                idempotencyKey: 'onboarding-receive-' + rideId,
+                businessId: skh.currentUserData?.businessId || undefined,
+                storeId: skh.currentUserData?.storeId || undefined
+            });
+
+            await skh.wrapCallable('stockTransferFinalize')({
+                transferId: rideId
+            });
+
+            await window.addActivityLog(
+                "STOCK_TRANSFER_COMPLETED",
+                `Mhamisho umekamilika! Bidhaa ya "${td.productName || ''}" (${quantity} Pcs) imepokelewa katika tawi la pili.`
+            );
+
+            alert(`MZIGO UMEPOKELEWA TAWINI SALAMA!\n\nStock ya tawi la pili imeongezeka automatically kwa Pcs ${quantity}!`);
         }
+
         else {
             // Mzigo wa mteja wa kawaida — mtiririko wa Chain of Custody.
             // [CUSTODY 2026-09] Hakuna tena token ya "TT-XXXX" ya kubahatisha.
@@ -618,6 +647,9 @@ window.releaseCargoWithToken = async function() {
                 }
             }
         }
+
+
+
 
         closeModals();
         window.loadAndRenderDashboard();

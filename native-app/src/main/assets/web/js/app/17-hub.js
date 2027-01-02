@@ -2235,10 +2235,6 @@ window.submitStockTransfer = async function() {
             storeId: skh.currentUserData?.storeId || undefined
         });
 
-        // Zalisha Pickup Token (Level 1 PT) na Delivery Token (Level 4 DT) za siri.
-        // [CUSTODY 2026-09] Tokeni SALAMA (crypto-random 8 hex), si 4-digit tena.
-        const pickupToken = (skh.secureToken ? skh.secureToken('PT-') : ("PT-" + Math.random().toString(16).slice(2, 10).toUpperCase()));
-        const deliveryToken = (skh.secureToken ? skh.secureToken('DT-') : ("DT-" + Math.random().toString(16).slice(2, 10).toUpperCase()));
 
         // Hifadhi muamala wa mhamisho katika 'stock_transfers'
         await skh.setDoc(transferRef, {
@@ -2251,10 +2247,17 @@ window.submitStockTransfer = async function() {
             destBranch: dest,
             quantity: qty,
             status: "awaiting_pickup", // inasubiri kuchukuliwa na dereva
-            pickupToken: pickupToken,   // Level 1 Token
-            deliveryToken: deliveryToken, // Level 4 Token
             createdAt: new Date().toISOString()
         });
+
+        // Token hutengenezwa na server; plaintext haihifadhiwi Firestore.
+        const issueResponse = await skh.wrapCallable('stockTransferIssueTokens')({ transferId });
+        const issuedTokens = issueResponse?.data || issueResponse || {};
+        const pickupToken = issuedTokens.pickupToken;
+        const deliveryToken = issuedTokens.deliveryToken;
+        if (!pickupToken || !deliveryToken) {
+            throw new Error('Server haikurudisha stock-transfer tokens.');
+        }
 
         // Rekodi log ya duka
         await window.addActivityLog("STOCK_TRANSFER_INITIATED", `Ameanzisha mhamisho wa bidhaa "${prodSnap.data().title}" (${qty} Pcs) kutoka ${source} kwenda ${dest}`);

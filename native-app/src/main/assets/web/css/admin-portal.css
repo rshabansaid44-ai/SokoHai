@@ -52,3 +52,25 @@ html, body { margin: 0; }
 .ap-lang { border: 1px solid #cfe3da; background: #fff; color: #0f6e55; border-radius: 999px; padding: 4px 10px; font: 700 12px/1.2 Inter, system-ui, sans-serif; cursor: pointer; }
 .ap-lang:hover, .ap-lang:focus-visible { background: #eef7f3; }
 .ap-who .ap-lang { margin-right: 8px; }
+
+/* [ADMIN-CONSOLE 2026-12-29] 360px: the header action (sign-out) wrapped past the viewport. Let the header wrap instead. */
+@media (max-width: 420px) { .ap-top { flex-wrap: wrap; row-gap: 6px; } .ap-who { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; } .ap-who .ap-lang { margin-right: 0; } }
+
+/* [ADMIN-CONSOLE 2026-12-29] Admin console modules (js/admin/console-modules.js) */
+.cm-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+.cm-toolbar input, .cm-toolbar select, .cm-form input, .cm-form select, .cm-form textarea, .cm-confirm textarea { min-height: 36px; padding: 6px 10px; border: 1px solid var(--ap-line); border-radius: 8px; font: inherit; max-width: 100%; }
+.cm-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 12px 0; }
+.cm-form label, .cm-confirm label { display: block; width: 100%; font-size: 13px; color: var(--ap-muted); }
+.cm-table-wrap { overflow-x: auto; max-width: 100%; margin: 8px 0; }
+.cm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cm-table th, .cm-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--ap-line); vertical-align: top; word-break: break-word; }
+.cm-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 12px 0; }
+.cm-kv > div { border: 1px solid var(--ap-line); border-radius: 8px; padding: 8px 10px; background: #fff; }
+.cm-kv dt { font-size: 12px; color: var(--ap-muted); } .cm-kv dd { margin: 2px 0 0; font-weight: 600; word-break: break-word; }
+.cm-confirm { border: 1px solid var(--ap-line); border-radius: 10px; padding: 12px; margin: 12px 0; background: #fffbea; max-width: 640px; }
+.cm-confirm textarea { width: 100%; }
+.cm-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.cm-error { color: #b00020; }
+.cm-ok { color: #0a7a3d; }
+.cm-quote-out { margin: 8px 0; }
+@media (max-width: 420px) { .cm-toolbar input, .cm-toolbar select, .cm-form input, .cm-form select { width: 100%; } }

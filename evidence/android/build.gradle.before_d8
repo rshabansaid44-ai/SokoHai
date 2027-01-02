@@ -1,0 +1,287 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // Pin R8 independently of AGP (do not disable minify).
+        classpath 'com.android.tools:r8:8.13.25'
+        classpath 'com.android.tools.build:gradle:8.9.1'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.20'
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.2.20'
+        classpath 'org.jetbrains.kotlin:kotlin-serialization:2.2.20'
+        classpath 'com.google.devtools.ksp:symbol-processing-gradle-plugin:2.2.20-2.0.3'
+        classpath 'com.google.gms:google-services:4.4.2'
+        classpath 'com.google.firebase:firebase-crashlytics-gradle:2.9.9'
+        classpath 'com.google.dagger:hilt-android-gradle-plugin:2.58'
+    }
+}
+
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
+apply plugin: 'com.google.devtools.ksp'
+apply plugin: 'com.google.dagger.hilt.android'
+// google-services.json is owner-only (gitignored). Debug APK still compiles;
+// Firebase client init needs the real file before a production/Play release.
+def localEmulatorBackend = project.findProperty('SKH_LOCAL_EMULATOR_BACKEND')?.toString()?.equalsIgnoreCase('true') &&
+    (project.findProperty('SOKOHAI_DEBUG_MARKETPLACE_URL') ?: System.getenv('SOKOHAI_DEBUG_MARKETPLACE_URL'))?.toString()?.startsWith('http://localhost:')
+if (file('google-services.json').exists() && !localEmulatorBackend) {
+    apply plugin: 'com.google.gms.google-services'
+    apply plugin: 'com.google.firebase.crashlytics'
+}
+
+def releaseMarketplaceUrl = 'https://sokohai.com/index.html?source=android-hybrid'
+def debugMarketplaceUrl = project.findProperty('SOKOHAI_DEBUG_MARKETPLACE_URL') ?: System.getenv('SOKOHAI_DEBUG_MARKETPLACE_URL') ?: releaseMarketplaceUrl
+def debugMarketplaceUri
+try {
+    debugMarketplaceUri = new java.net.URI(debugMarketplaceUrl)
+} catch (Exception ignored) {
+    throw new GradleException('SOKOHAI_DEBUG_MARKETPLACE_URL must be a valid absolute URL')
+}
+def safeDebugHttpsUrl = debugMarketplaceUri.scheme?.equalsIgnoreCase('https') &&
+    debugMarketplaceUri.host?.toLowerCase() in ['sokohai.com', 'www.sokohai.com'] &&
+    debugMarketplaceUri.port in [-1, 443] &&
+    debugMarketplaceUri.rawUserInfo == null && debugMarketplaceUri.rawFragment == null
+def safeDebugLoopbackUrl = debugMarketplaceUri.scheme?.equalsIgnoreCase('http') &&
+    debugMarketplaceUri.host?.equalsIgnoreCase('localhost') &&
+    debugMarketplaceUri.port > 0 && debugMarketplaceUri.port <= 65535 &&
+    debugMarketplaceUri.rawUserInfo == null && debugMarketplaceUri.rawFragment == null
+if (!safeDebugHttpsUrl && !safeDebugLoopbackUrl) {
+    throw new GradleException('Debug marketplace URL must use an official SokoHai HTTPS host or HTTP localhost with an explicit port')
+}
+def buildConfigString = { String value -> '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"' }
+
+android {
+    namespace 'com.sokohai.app'
+    compileSdk 36
+
+    // Release pipeline version overrides
+    def releaseVersionName = (project.findProperty('SKH_VERSION_NAME')
+        ?: System.getenv('SKH_VERSION_NAME') ?: '1.0.0').toString()
+    def releaseVersionCodeRaw = (project.findProperty('SKH_VERSION_CODE')
+        ?: System.getenv('SKH_VERSION_CODE') ?: '1').toString()
+    // Groovy slashy regex: backslash moja kwa kila escape.
+    if (!releaseVersionName.matches(/\d+\.\d+\.\d+.*/)) {
+        throw new GradleException("SKH_VERSION_NAME must look like X.Y.Z (got '${releaseVersionName}')")
+    }
+    if (!releaseVersionCodeRaw.matches(/\d+/) || releaseVersionCodeRaw.toInteger() < 1) {
+        throw new GradleException("SKH_VERSION_CODE must be a positive integer (got '${releaseVersionCodeRaw}')")
+    }
+
+    defaultConfig {
+        applicationId "com.sokohai.app"
+        minSdk 24
+        targetSdk 36
+        versionCode releaseVersionCodeRaw.toInteger()
+        versionName releaseVersionName
+        buildConfigField 'String', 'MARKETPLACE_URL', buildConfigString(releaseMarketplaceUrl)
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables {
+            useSupportLibrary true
+        }
+    }
+
+    // Debug and release signing separation
+    def releaseStoreFile = project.findProperty('SKH_RELEASE_STORE_FILE') ?: System.getenv('SKH_RELEASE_STORE_FILE')
+    def releaseStorePassword = project.findProperty('SKH_RELEASE_STORE_PASSWORD') ?: System.getenv('SKH_RELEASE_STORE_PASSWORD')
+    def releaseKeyAlias = project.findProperty('SKH_RELEASE_KEY_ALIAS') ?: System.getenv('SKH_RELEASE_KEY_ALIAS')
+    def releaseKeyPassword = project.findProperty('SKH_RELEASE_KEY_PASSWORD') ?: System.getenv('SKH_RELEASE_KEY_PASSWORD')
+    def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            minifyEnabled = false
+            versionNameSuffix "-debug"
+            buildConfigField 'String', 'MARKETPLACE_URL', buildConfigString(debugMarketplaceUrl)
+            matchingFallbacks = ['release']
+        }
+        release {
+            debuggable false
+            minifyEnabled = true
+            buildConfigField 'String', 'MARKETPLACE_URL', buildConfigString(releaseMarketplaceUrl)
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled true
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+        freeCompilerArgs += [
+            "-Xopt-in=kotlin.RequiresOptIn",
+            "-Xopt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
+            "-Xopt-in=androidx.lifecycle.ExperimentalLifecycleApi"
+        ]
+    }
+
+    buildFeatures {
+        compose true
+        // Compose-only: no XML layouts, so viewBinding only starts AGP data-binding
+        // merge tasks that have hung this sandbox (dataBindingMergeDependencyArtifactsDebug).
+        viewBinding false
+        dataBinding false
+        buildConfig true
+    }
+
+    packagingOptions {
+        resources {
+            excludes += '/META-INF/{AL2.0,LGPL2.1,LICENSE,LICENSE.txt,NOTICE,NOTICE.txt}'
+        }
+    }
+
+    namespace = 'com.sokohai.app'
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+
+    // AndroidX Core & Activity
+    implementation 'androidx.core:core-ktx:1.13.1'
+    // [CALLS/PUSH 2026-12-12] origin-locked WebView message channel (addWebMessageListener)
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'androidx.activity:activity-ktx:1.9.3'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+
+    // Material3
+    implementation 'androidx.compose.material3:material3:1.3.1'
+    implementation 'androidx.compose.material:material-icons-extended:1.7.6'
+    implementation 'androidx.compose.material3:material3-window-size-class:1.3.1'
+
+    // Compose
+    implementation 'androidx.compose.ui:ui:1.7.2'
+    implementation 'androidx.compose.ui:ui-graphics:1.7.2'
+    implementation 'androidx.compose.ui:ui-tooling-preview:1.7.2'
+    implementation 'androidx.compose.ui:ui-tooling:1.7.2'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest:1.7.2'
+    implementation 'androidx.compose.foundation:foundation:1.7.2'
+    implementation 'androidx.compose.foundation:foundation-layout:1.7.2'
+    implementation 'androidx.compose.runtime:runtime:1.7.2'
+    implementation 'androidx.compose.runtime:runtime-livedata:1.7.2'
+    implementation 'androidx.compose.runtime:runtime-rxjava3:1.7.2'
+    implementation 'androidx.compose.animation:animation:1.7.2'
+    implementation 'androidx.compose.animation:animation-core:1.7.2'
+
+    // Navigation Compose
+    implementation 'androidx.navigation:navigation-compose:2.8.5'
+    implementation 'androidx.navigation:navigation-fragment-ktx:2.8.5'
+
+    // Lifecycle & ViewModel
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-process:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-livedata-ktx:2.8.7'
+
+    // Coroutines & Flow
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-core:1.9.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1'
+
+    // Hilt (DI)
+    implementation 'com.google.dagger:hilt-android:2.58'
+    implementation 'androidx.hilt:hilt-navigation-compose:1.2.0'
+    ksp 'com.google.dagger:hilt-compiler:2.58'
+    ksp 'androidx.hilt:hilt-compiler:1.2.0'
+
+    // Firebase
+    implementation platform('com.google.firebase:firebase-bom:33.7.0')
+    implementation 'com.google.firebase:firebase-auth-ktx'
+    implementation 'com.google.firebase:firebase-firestore-ktx'
+    implementation 'com.google.firebase:firebase-messaging-ktx'
+    implementation 'com.google.firebase:firebase-storage-ktx'
+    implementation 'com.google.firebase:firebase-crashlytics-ktx'
+    implementation 'com.google.firebase:firebase-analytics-ktx'
+    implementation 'com.google.firebase:firebase-config-ktx'
+    implementation 'com.google.firebase:firebase-perf-ktx'
+    implementation 'com.google.firebase:firebase-appcheck-ktx'
+    implementation 'com.google.firebase:firebase-appcheck-playintegrity'
+
+    // Firebase Functions
+    implementation 'com.google.firebase:firebase-functions-ktx:20.4.0'
+
+    // [GOOGLE SIGN-IN 2026-12-25] Credential Manager ni API inayopendekezwa
+    // sasa na Google kwa kuingia kwa Google; `GoogleSignInClient` imepitwa na
+    // wakati. Inatoa `idToken` anayetumika na `GoogleAuthProvider.getCredential`.
+    // MAELEZO: utegemezi huu HAJAJARIBIWA katika mazingira haya (hakuna Android
+    // SDK / Gradle / google-services.json) Ã¢â‚¬â€ angalia docs/REPAIR-DELIVERY-REPORT.
+    implementation 'androidx.credentials:credentials:1.2.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.2.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+
+    // Coil for image loading
+    implementation 'io.coil-kt:coil-compose:2.7.0'
+
+    // Accompanist permissions
+    implementation 'com.google.accompanist:accompanist-permissions:0.32.0'
+
+    // Room Database for offline support
+    // Room compiler/kapt omitted: no @Database in this module; kapt hung plugin resolution.
+
+    // DataStore for preferences
+    implementation 'androidx.datastore:datastore-preferences:1.1.1'
+
+    // WorkManager for background sync
+    implementation 'androidx.work:work-runtime-ktx:2.9.1'
+
+    // WebRTC
+
+
+    // ExoPlayer for media
+
+
+    // Coil for images
+    implementation 'io.coil-kt:coil-compose:2.7.0'
+
+    // OkHttp & Retrofit for any REST calls
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.squareup.retrofit2:retrofit:2.11.0'
+    implementation 'com.squareup.retrofit2:converter-gson:2.11.0'
+    implementation 'com.squareup.retrofit2:converter-moshi:2.11.0'
+    implementation 'com.squareup.moshi:moshi-kotlin:1.15.1'
+    implementation 'com.squareup.moshi:moshi-adapters:1.15.1'
+
+    // Accompanist System UI Controller
+    implementation 'com.google.accompanist:accompanist-systemuicontroller:0.32.0'
+
+    // Coil SVG support
+    implementation 'io.coil-kt:coil-svg:2.7.0'
+
+    // Biometric
+    implementation 'androidx.biometric:biometric:1.2.0-alpha05'
+
+    // Security
+    implementation 'androidx.security:security-crypto:1.1.0-alpha06'
+
+    // Testing
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4:1.7.2'
+    androidTestImplementation 'androidx.navigation:navigation-testing:2.8.5'
+    androidTestImplementation 'com.google.dagger:hilt-android-testing:2.58'
+    kspAndroidTest 'com.google.dagger:hilt-compiler:2.58'
+}

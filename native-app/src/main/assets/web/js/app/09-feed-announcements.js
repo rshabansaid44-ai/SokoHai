@@ -562,9 +562,30 @@ window.skhAgentPayPendingFee = async function(agentDocId) {
     }
 };
 
-window.openSubscriptionModal = function() {
+// [PRICING RECONCILE 2026-12-29] Subscription prices come from system/pricing through pricingPublicConfig
+// (the same source the server uses to price a subscription). The fallback numbers are used only when the lookup
+// fails; the server always re-checks the price, so a stale client cannot pay a different amount.
+window.skhPlanPrices = null;
+window.skhLoadPlanPrices = async function () {
+  try {
+    const r = await skh.wrapCallable('pricingPublicConfig')({});
+    const m = {};
+    ((r && r.plans) || []).forEach(p => { if (p && p.name) m[String(p.name).toUpperCase()] = { price: Number(p.price), period: String(p.period || '') }; });
+    window.skhPlanPrices = m;
+  } catch (e) { window.skhPlanPrices = null; }
+  return window.skhPlanPrices;
+};
+const SKH_PLAN_FALLBACK = { 'BASIC SELLER': 10000, 'UNLIMITED PRO': 35000, 'MONTHLY PACKAGE': 4000, 'YEARLY SAVER': 43000 };
+window.skhPlanPrice = function (name) {
+  const m = window.skhPlanPrices;
+  if (m) return m[name] && m[name].price > 0 ? m[name].price : null; // inactive plans are not in the public list
+  return SKH_PLAN_FALLBACK[name];
+};
+window.skhPlanHidden = function (name) { return window.skhPlanPrices && !window.skhPlanPrices[name] ? ' style="display:none"' : ''; };
+window.openSubscriptionModal = async function() {
     // A. Kagua kama mtumiaji ameingia (Auth Check)
     if(!skh.requireAuth()) return;
+    await window.skhLoadPlanPrices(); // [PRICING RECONCILE] live plan prices before the cards are drawn
 
     // B. Tambua Kategoria (Category Key)
     let catKey = 'bidhaa';
@@ -594,11 +615,11 @@ let businessTools = `
 // Kisha hakikisha variable hii 'businessTools' inaongezwa kwenye container.innerHTML ya seller.
         // Vifurushi vya Wauzaji Bidhaa
         html = `
-            <div class="sub-card-pro" onclick="paySubscription(10000, 'BASIC SELLER')"> <div class="sub-icon"></div> <div class="sub-info"> <b>BASIC (Bidhaa 6-99)</b> <span>TSh 10,000 / Mwezi</span> </div> </div> <div class="sub-card-pro gold" onclick="paySubscription(35000, 'UNLIMITED PRO')"> <div class="sub-icon"></div> <div class="sub-info"> <b>PRO (Bidhaa 1000+)</b> <span>TSh 35,000 / Mwezi</span> </div> </div>`;
+            <div class="sub-card-pro"${skhPlanHidden('BASIC SELLER')} onclick="paySubscription(${skhPlanPrice('BASIC SELLER')}, 'BASIC SELLER')"> <div class="sub-icon"></div> <div class="sub-info"> <b>BASIC (Bidhaa 6-99)</b> <span>TSh ${(skhPlanPrice('BASIC SELLER') || 0).toLocaleString()} / Mwezi</span> </div> </div> <div class="sub-card-pro gold"${skhPlanHidden('UNLIMITED PRO')} onclick="paySubscription(${skhPlanPrice('UNLIMITED PRO')}, 'UNLIMITED PRO')"> <div class="sub-icon"></div> <div class="sub-info"> <b>PRO (Bidhaa 1000+)</b> <span>TSh ${(skhPlanPrice('UNLIMITED PRO') || 0).toLocaleString()} / Mwezi</span> </div> </div>`;
     } else {
         // Vifurushi vya Mafundi (Providers) na Waajiri (Employers)
         html = `
-            <div class="sub-card-pro" onclick="paySubscription(4000, 'MONTHLY PACKAGE')"> <div class="sub-icon"></div> <div class="sub-info"> <b>Kifurushi cha Mwezi</b> <span>TSh 4,000 / Mwezi</span> </div> </div> <div class="sub-card-pro gold" onclick="paySubscription(43000, 'YEARLY SAVER')"> <div class="sub-icon"></div> <div class="sub-info"> <b>Kifurushi cha Mwaka (Okoa)</b> <span>TSh 43,000 / Mwaka</span> </div> </div>`;
+            <div class="sub-card-pro"${skhPlanHidden('MONTHLY PACKAGE')} onclick="paySubscription(${skhPlanPrice('MONTHLY PACKAGE')}, 'MONTHLY PACKAGE')"> <div class="sub-icon"></div> <div class="sub-info"> <b>Kifurushi cha Mwezi</b> <span>TSh ${(skhPlanPrice('MONTHLY PACKAGE') || 0).toLocaleString()} / Mwezi</span> </div> </div> <div class="sub-card-pro gold"${skhPlanHidden('YEARLY SAVER')} onclick="paySubscription(${skhPlanPrice('YEARLY SAVER')}, 'YEARLY SAVER')"> <div class="sub-icon"></div> <div class="sub-info"> <b>Kifurushi cha Mwaka (Okoa)</b> <span>TSh ${(skhPlanPrice('YEARLY SAVER') || 0).toLocaleString()} / Mwaka</span> </div> </div>`;
     }
 
     // [ADMIN PAYMENTS SWITCH] Onyesha bendera ya FREE MODE juu ya vifurushi.

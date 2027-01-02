@@ -1,0 +1,5 @@
+FAIL-before (run against the unfixed .gitignore and build.gradle, before the D8 edit):
+  FAIL 1 .gitignore ignores the real app-module path native-app/app/google-services.json
+  FAIL 3 build.gradle gate checks native-app/google-services.json (comment names the real path)
+  PASS 2, PASS 4 ; OPEN 5 (tracked in git)
+Pre-edit copies: evidence/android/gitignore.before_d8 and evidence/android/build.gradle.before_d8

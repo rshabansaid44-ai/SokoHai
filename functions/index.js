@@ -4541,6 +4541,14 @@ exports.posReceipt = inventoryAuthority.posReceipt;
 exports.posReconcile = inventoryAuthority.posReconcile;
 exports.inventoryAdjust = inventoryAuthority.inventoryAdjust;
 exports.productVariantsSave = inventoryAuthority.productVariantsSave;
+
+// [R17] Server-authoritative stock-transfer token lifecycle.
+const stockTransferAuthority = require('./stock-transfer-authority');
+exports.stockTransferIssueTokens = stockTransferAuthority.stockTransferIssueTokens;
+exports.stockTransferTokenInspect = stockTransferAuthority.stockTransferTokenInspect;
+exports.stockTransferTokenRedeem = stockTransferAuthority.stockTransferTokenRedeem;
+exports.stockTransferFinalize = stockTransferAuthority.stockTransferFinalize;
+
 // [PHASE 3 2026-10-31] Online reservation (OFF by default; system_config/inventory).
 exports.inventoryReserve = inventoryReservation.inventoryReserve;
 exports.inventoryReleaseReservation = inventoryReservation.inventoryReleaseReservation;

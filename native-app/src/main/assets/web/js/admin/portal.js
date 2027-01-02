@@ -13,7 +13,9 @@
  *     granted by a Super Admin (adminSetRole), which also records an audit entry.
  * Roles: superAdmin (everything incl. roles), admin (operations), support (support requests only). */
 import { skh } from '../app/00-bootstrap.js';
-import { browserSessionPersistence, getMultiFactorResolver, multiFactor, setPersistence, TotpMultiFactorGenerator } from 'https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js';
+import { browserSessionPersistence, getMultiFactorResolver, multiFactor, PhoneAuthProvider, PhoneMultiFactorGenerator, setPersistence, TotpMultiFactorGenerator } from 'https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js';
+import { devPhoneMfaAllowed } from './dev-phone-mfa-guard.js';
+import { renderConsoleModule } from './console-modules.js';
 import '../app/98-admin-control-center.js';
 import '../app/130-support-center.js';
 import '../app/131-search-insights.js';
@@ -38,6 +40,7 @@ const TX = {
   role_finance: ['Finance Admin', 'Msimamizi wa Fedha'], role_marketplace: ['Marketplace Admin', 'Msimamizi wa Soko'],
   role_customer_support: ['Customer Support Admin', 'Msimamizi wa Huduma kwa Wateja'],
   role_moderation: ['Moderation Admin', 'Msimamizi wa Udhibiti'], role_security: ['Security Admin', 'Msimamizi wa Usalama'],
+  mfa_totp_disabled: ['TOTP MFA is not enabled for this Firebase project. A Super Admin must enable it in Firebase Authentication, then try again.', 'TOTP MFA haijawashwa kwenye project ya Firebase. Super Admin lazima aiwashe kwenye Firebase Authentication, kisha ujaribu tena.'],
   mfa_unavailable: ['Secure authenticator setup is unavailable. Contact a Super Admin.', 'Usanidi salama wa uthibitishaji haupatikani. Wasiliana na Super Admin.'],
   mfa_enrolled: ['MFA configured. Sign in again to complete MFA verification.', 'MFA imesanidiwa. Ingia tena ili kukamilisha uthibitishaji.'],
   mfa_signin_h: ['Verify administrator sign-in', 'Thibitisha kuingia kwa msimamizi'],
@@ -46,6 +49,8 @@ const TX = {
   mfa_setup_note: ['Add this key to an authenticator app and enter its current six-digit code to continue.', 'Ongeza ufunguo huu kwenye programu ya uthibitishaji kisha uweke nambari sita ya sasa ili kuendelea.'],
   mfa_manual_key: ['Manual authenticator key', 'Ufunguo wa programu ya uthibitishaji'],
   mfa_code: ['Authenticator code', 'Nambari ya uthibitishaji'], mfa_verify: ['Verify', 'Thibitisha'],
+  mfa_phone_label: ['Phone number (dev emulator only)', 'Namba ya simu (emulator ya dev pekee)'], mfa_send_code: ['Send code', 'Tuma msimbo'],
+  mfa_sms_sent: ['Enter the code sent to your phone.', 'Weka msimbo uliotumwa kwenye simu yako.'], mfa_phone_failed: ['Could not send the code. Check the number and try again.', 'Msimbo haukutumwa. Hakiki namba na ujaribu tena.'],
   mfa_cancel: ['Sign out', 'Toka'], mfa_failed: ['MFA verification failed. Check the code and try again.', 'Uthibitishaji wa MFA umeshindikana. Kagua nambari ujaribu tena.'],
   no_access: ['This account has no administration access. Contact a Super Admin.', 'Akaunti hii haina ruhusa ya utawala. Wasiliana na Super Admin.'],
   bad_login: ['Wrong email or password.', 'Barua pepe au nenosiri si sahihi.'], too_many: ['Too many attempts. Wait a little and try again.', 'Majaribio mengi. Subiri kidogo kisha ujaribu tena.'],
@@ -121,6 +126,18 @@ const SECTIONS = [
     ['chatreports', ['Chat reports', 'Ripoti za chat'], { records: { col: 'chatReports', fields: ['reason', 'status', 'createdAt'] } }]] },
   { group: ['Support', 'Msaada'], items: [['support', ['Support requests', 'Maombi ya msaada'], { cc: 'support', support: true }], ['notifications', ['Notifications', 'Arifa'], { notifications: true }]] },
   { group: ['Growth', 'Ukuaji'], items: [['search', ['Search', 'Utafutaji'], { cc: 'search' }], ['seo', ['SEO & links', 'SEO & viungo'], { cc: 'seo' }]] },
+  { group: ['Admin console', 'Dashibodi kuu'], items: [['cusers', ['User management', 'Usimamizi wa watumiaji'], { console: 'cusers' }],
+    ['ccenter', ['Global Control Center', 'Kituo kikuu cha udhibiti'], { console: 'ccenter', superOnly: true }],
+    ['cstaff', ['Staff management', 'Usimamizi wa wafanyakazi'], { console: 'staff', superOnly: true }],
+    ['csellers', ['Seller management', 'Usimamizi wa wauzaji'], { console: 'csellers' }],
+    ['cmod', ['Marketplace moderation', 'Usimamizi wa soko'], { console: 'cmod' }],
+    ['ccoupons', ['Coupons & promotions', 'Kodi na punguzo'], { console: 'ccoupons' }],
+    ['cplans', ['Subscription plans', 'Mipango ya usajili'], { console: 'cplans' }],
+    ['cfin', ['Financial administration', 'Usimamizi wa fedha'], { console: 'cfin' }],
+    ['cdelivery', ['Delivery management', 'Usimamizi wa usafirishaji'], { console: 'cdelivery' }],
+    ['cflags', ['Feature flags', 'Swichi za vipengele'], { console: 'cflags', superOnly: true }],
+    ['chealth', ['System health', 'Afya ya mfumo'], { console: 'chealth', superOnly: true }],
+    ['canalytics', ['Analytics (live)', 'Takwimu (za moja kwa moja)'], { console: 'canalytics', superOnly: true }]] },
   { group: ['Security', 'Usalama'], items: [['security', ['Security events', 'Matukio ya usalama'], { records: { col: 'security_events', fields: ['type', 'uid', 'by', 'at', 'createdAt'] } }],
     ['settings', ['Settings', 'Mipangilio'], { settings: true, superOnly: true }], ['audit', ['Audit log', 'Kumbukumbu za ukaguzi'], { cc: 'audit' }], ['errors', ['Application errors', 'Hitilafu za programu'], { records: { col: 'client_errors', fields: ['message', 'page', 'at', 'createdAt'] } }]] }
 ];
@@ -129,7 +146,8 @@ const SECTION_PERMISSIONS = Object.freeze({
   listings: 'marketplace.read', products: 'marketplace.read', services: 'marketplace.read', drivers: 'marketplace.read', prices: 'marketplace.read',
   auctions: 'marketplace.read', groupbuy: 'marketplace.read', live: 'moderation.read', orders: 'orders.read', sokopay: 'finance.read',
   disputes: 'finance.read', withdrawals: 'finance.read', policy: 'finance.read', finance: 'finance.read', reports: 'reports.read', chatreports: 'moderation.read',
-  support: 'support.read', notifications: 'support.read', settings: 'finance.read', search: 'marketplace.read', seo: 'marketplace.read', security: 'security.read', audit: 'audit.read', errors: 'security.read'
+  support: 'support.read', notifications: 'support.read', settings: 'finance.read', search: 'marketplace.read', seo: 'marketplace.read', security: 'security.read', audit: 'audit.read', errors: 'security.read',
+  cusers: 'users.read', csellers: 'marketplace.read', cmod: 'moderation.read', ccoupons: 'finance.read', cplans: 'finance.read', cfin: 'finance.read', cdelivery: 'marketplace.read'
 });
 const hasServerPermission = (permission) => ROLE.permissions.includes('*') || ROLE.permissions.includes(permission);
 const allowed = (o, key) => {
@@ -393,6 +411,14 @@ async function settingsConsole() {
   });
 }
 
+/* [ADMIN-CONSOLE 2026-12-29] Context for the console modules. Every call goes to a callable; the server decides. */
+function consoleContext(label) {
+  return {
+    main: $('apMain'), label, lang: LANG,
+    call: async (name, data) => { const r = await skh.callFunction(name, data || {}); return (r && r.data) || r; },
+    hasPerm: (permission) => permission === '*' ? ROLE.superAdmin === true : (ROLE.superAdmin === true || hasServerPermission(permission))
+  };
+}
 async function open(key) {
   if (typeof key === 'string' && key.startsWith('unavailable:')) {
     if (!ROLE.admin && !ROLE.superAdmin) return;
@@ -411,6 +437,7 @@ async function open(key) {
   try { history.replaceState(null, '', '#' + key); } catch (e) {}
   document.body.classList.remove('ap-nav-open'); $('apMenuBtn').setAttribute('aria-expanded', 'false');
   if (o.records) return records(o.records, L2(it[1]));
+  if (o.console) return renderConsoleModule(o.console, consoleContext(L2(it[1])));
   if (o.finance) return financeConsole();
   if (o.notifications) return notificationsConsole();
   if (o.settings) return settingsConsole();
@@ -437,6 +464,9 @@ async function claims(user) {
     role,
     permissions: Array.isArray(who.permissions) ? who.permissions : [],
     tokenAdmin: claims.admin === true || claims.superAdmin === true || claims.role === 'admin' || claims.role === 'superAdmin',
+    // [REPAIR 2026-12-29] firestore.rules gate Super Admin writes (system/config, system/*) on the superAdmin CLAIM only.
+    // A stale legacy role:'admin' claim must not count as activated for a server-confirmed Super Admin.
+    tokenSuper: claims.superAdmin === true,
     email: user.email || ''
   };
 }
@@ -564,8 +594,94 @@ function showMfaCard(titleKey, messageKey, secret) {
   });
   card.querySelector('.ap-mfa-cancel').addEventListener('click', endAdminSession);
 }
+/* Map an MFA enrolment failure to an operator-actionable message. Only the error CODE is logged (never tokens,
+ * secrets or request bodies). Fail-closed: any failure still denies the session. */
+function mfaSetupFailureKey(e) {
+  const code = String((e && (e.code || e.message)) || '');
+  console.warn('[admin-portal] MFA enrolment unavailable:', code.replace(/^auth\//, '').slice(0, 80));
+  return /operation-not-allowed|OPERATION_NOT_ALLOWED/i.test(code) ? 'mfa_totp_disabled' : 'mfa_unavailable';
+}
+/* [ADMIN-CONSOLE 2026-12-29] Emulator-only phone (SMS) second factor for browser testing. Production never reaches this:
+ * devPhoneMfaAllowed() requires a verified emulator env, a connected Auth emulator, localhost and a demo-* project.
+ * Production admin MFA remains TOTP-only (the code paths below are not taken unless the guard is true). */
+function devPhoneMode() {
+  return devPhoneMfaAllowed({
+    env: skh.firebaseEnv,
+    authEmulatorUrl: skh.emulator && skh.emulator.authUrl,
+    hostname: location.hostname,
+    projectId: skh.emulator && skh.emulator.projectId
+  });
+}
+// ApplicationVerifier stand-in: valid only while the Auth emulator has appVerificationDisabledForTesting (set below, dev only)
+const devVerifier = { type: 'recaptcha', verify: () => Promise.resolve('dev-emulator-verifier'), _reset: () => {} };
+let devPhoneSession = null;   // { mode:'enroll'|'signin', verificationId, phone }
+function showPhoneMfaCard(mode, phoneHint) {
+  show($('apLoginForm'), false); show($('apActivate'), false); show($('apApp'), false); show($('apLogin'), true);
+  let card = $('apMfaCard');
+  if (!card) { card = document.createElement('section'); card.id = 'apMfaCard'; card.className = 'ap-card'; $('apLogin').appendChild(card); }
+  const needsPhone = mode === 'enroll';
+  card.innerHTML = '<h1></h1><p class="ap-muted"></p>' + (needsPhone ? '<form id="apMfaPhoneForm"><label for="apMfaPhone"></label><input id="apMfaPhone" type="tel" autocomplete="tel" required><button type="submit"></button></form>' : '') +
+    '<form id="apMfaCodeForm" hidden><label for="apMfaCode"></label><input id="apMfaCode" inputmode="numeric" autocomplete="one-time-code" required><button type="submit"></button></form>' +
+    '<p class="ap-msg" role="status"></p><button type="button" class="ap-mfa-cancel"></button>';
+  card.querySelector('h1').textContent = tr(mode === 'enroll' ? 'mfa_setup_h' : 'mfa_signin_h');
+  card.querySelector('p').textContent = tr(needsPhone ? 'mfa_phone_label' : 'mfa_sms_sent');
+  if (needsPhone) { card.querySelector('label[for="apMfaPhone"]').textContent = tr('mfa_phone_label'); card.querySelector('#apMfaPhoneForm button').textContent = tr('mfa_send_code'); }
+  card.querySelector('label[for="apMfaCode"]').textContent = tr('mfa_code');
+  card.querySelector('#apMfaCodeForm button').textContent = tr('mfa_verify');
+  card.querySelector('.ap-mfa-cancel').textContent = tr('mfa_cancel');
+  const msg = card.querySelector('.ap-msg');
+  const codeForm = card.querySelector('#apMfaCodeForm');
+  const sendPhone = async (phone) => {
+    const provider = new PhoneAuthProvider(skh.auth);
+    if (mode === 'enroll') {
+      const user = skh.auth.currentUser; if (!user) throw new Error('no user');
+      const session = await multiFactor(user).getSession();
+      const verificationId = await provider.verifyPhoneNumber({ phoneNumber: phone, session }, devVerifier);
+      devPhoneSession = { mode, verificationId, phone };
+    } else {
+      const verificationId = await provider.verifyPhoneNumber({ multiFactorHint: phoneHint, session: mfaResolver.session }, devVerifier);
+      devPhoneSession = { mode, verificationId, phone: phoneHint && phoneHint.phoneNumber };
+    }
+    codeForm.hidden = false;
+    msg.textContent = tr('mfa_sms_sent');
+  };
+  if (needsPhone) {
+    card.querySelector('#apMfaPhoneForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const phone = card.querySelector('#apMfaPhone').value.trim();
+      if (!/^\+[1-9][0-9]{7,14}$/.test(phone)) { msg.textContent = tr('mfa_phone_failed'); return; }
+      try { await sendPhone(phone); } catch (e) { msg.textContent = tr('mfa_phone_failed') + ' [' + String((e && (e.code || e.name)) || 'unknown').slice(0, 60) + ': ' + String((e && e.message) || '').slice(0, 160) + ']'; }  // dev mode only
+    });
+  } else {
+    sendPhone(null).catch(() => { msg.textContent = tr('mfa_phone_failed'); });
+  }
+  codeForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const code = card.querySelector('#apMfaCode').value.trim();
+    const button = codeForm.querySelector('button');
+    button.disabled = true;
+    try {
+      if (!devPhoneSession || !devPhoneSession.verificationId) throw new Error('no session');
+      const credential = PhoneAuthProvider.credential(devPhoneSession.verificationId, code);
+      if (mode === 'signin') {
+        await mfaResolver.resolveSignIn(PhoneMultiFactorGenerator.assertion(credential));
+        mfaResolver = null; devPhoneSession = null;
+        return;
+      }
+      const user = skh.auth.currentUser;
+      if (!user) throw new Error('no user');
+      await multiFactor(user).enroll(PhoneMultiFactorGenerator.assertion(credential), 'SokoHai Admin Portal (dev)');
+      devPhoneSession = null;
+      mfaEnrolledNotice = true;
+      await endAdminSession();
+    } catch (e) { msg.textContent = tr('mfa_failed'); }
+    finally { button.disabled = false; }
+  });
+  card.querySelector('.ap-mfa-cancel').addEventListener('click', endAdminSession);
+}
 async function requireMfaEnrollment(user) {
-  if (multiFactor(user).enrolledFactors.some(factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID)) return false;
+  if (multiFactor(user).enrolledFactors.some(factor => factor.factorId === TotpMultiFactorGenerator.FACTOR_ID || factor.factorId === PhoneMultiFactorGenerator.FACTOR_ID)) return false;
+  if (devPhoneMode()) { showPhoneMfaCard('enroll'); return true; }
   const session = await multiFactor(user).getSession();
   mfaEnrollmentSecret = await TotpMultiFactorGenerator.generateSecret(session);
   showMfaCard('mfa_setup_h', 'mfa_setup_note', mfaEnrollmentSecret.secretKey);
@@ -639,9 +755,12 @@ async function onUser(user) {
   try { ROLE = await claims(user); } catch (e) { return deny(tr('server_down')); }
   if (!ROLE.admin && !ROLE.support) return deny(tr('no_access'));
   if (user.emailVerified !== true) return deny(tr('act_unverified'));
-  if ((ROLE.role === 'admin' || ROLE.role === 'superAdmin') && !ROLE.tokenAdmin) return offerActivation(user);
+  // [REPAIR 2026-12-29] activation is needed whenever the token does not carry the claims the server policy grants
+  // (admin claim for admins; superAdmin claim for Super Admin, which the rules read).
+  const needsActivation = (ROLE.role === 'admin' && !ROLE.tokenAdmin) || (ROLE.role === 'superAdmin' && !ROLE.tokenSuper);
+  if (needsActivation) return offerActivation(user);
   try { if (await requireMfaEnrollment(user)) return; }
-  catch (e) { return deny(tr('mfa_unavailable')); }
+  catch (e) { return deny(tr(mfaSetupFailureKey(e))); }
   show($('apActivate'), false); show($('apLoginForm'), true);
   $('apWho').textContent = ROLE.email; setRoleLabel();
   show($('apLogin'), false); show($('apApp'), true);
@@ -651,6 +770,12 @@ async function onUser(user) {
 function showMfaSignIn(error) {
   try {
     mfaResolver = getMultiFactorResolver(skh.auth, error);
+    if (devPhoneMode()) {
+      const phoneHint = mfaResolver.hints.find(hint => hint.factorId === PhoneMultiFactorGenerator.FACTOR_ID);
+      if (!phoneHint) throw new Error('This account does not have a supported phone factor enrolled.');
+      showPhoneMfaCard('signin', phoneHint);
+      return;
+    }
     const hasTotp = mfaResolver.hints.some(hint => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
     if (!hasTotp) throw new Error('This account does not have a supported TOTP factor enrolled.');
     showMfaCard('mfa_signin_h', 'mfa_signin_note', null);
@@ -660,6 +785,8 @@ function showMfaSignIn(error) {
   }
 }
 function wire() {
+  // [ADMIN-CONSOLE 2026-12-29] dev-only: the Auth emulator does not run reCAPTCHA; only when the guard is true
+  if (devPhoneMode()) { try { skh.auth.settings.appVerificationDisabledForTesting = true; } catch (e) {} }
   $('apLoginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = $('apLoginMsg'); msg.textContent = '';
